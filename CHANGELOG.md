@@ -50,10 +50,10 @@
 
 ## [0.4.0] - 2025-12-10
 
-## Removed
+### Removed
 - Legacy code
 
-## Added
+### Added
 - Placement replacers
   - `ILogPlacementReplacer` - interface for replace log placement from log format template
     - `DateTimeLogPlacementReplacer` - replace placement `DATE_TIME:date_time_format`
@@ -120,7 +120,7 @@
 - **Logging**
   - Fixed scope logging on ``async`` methods
 
-## [0.3.0] - 2025-10-18
+## [0.3.1] - 2025-10-18
 
 ### Changed
 - **Logging**
