@@ -22,13 +22,15 @@ namespace DTech.Logging.Editor
 			LogLevel.Critical,
 		};
 
-		private static readonly Color _defaultPillColor = new Color(0f, 0f, 0f, 0.25f);
+		private const float CompactWidth = 670f;
+		private const float PopupWidth = 216f;
+		private const float PopupHeight = 222f;
 
 		private sealed class RowElements
 		{
-			public VisualElement Stripe;
+			public VisualElement Dot;
 			public Label Time;
-			public Label Frame;
+			public Label Level;
 			public Label Tag;
 			public Label Message;
 		}
@@ -37,12 +39,35 @@ namespace DTech.Logging.Editor
 		private EditorLogBuffer _buffer = EditorLogBuffer.Shared;
 
 		private ListView _list;
+		private VisualElement _viewRoot;
+		private VisualElement _detailContent;
+		private Label _detailEmpty;
+		private Label _detailLevel;
+		private Label _detailTag;
+		private Label _detailTime;
+		private Label _detailThread;
+		private Label _detailState;
+		private Label _detailScope;
 		private Label _detailLabel;
+		private Label _detailException;
+		private VisualElement _scopeSection;
+		private VisualElement _exceptionSection;
+		private ToolbarButton _copyButton;
+		private Label _bufferLabel;
 		private Label _footerLabel;
 		private Label _emptyHint;
 		private ToolbarToggle _autoScrollToggle;
 
-		private readonly Dictionary<LogLevel, ToolbarToggle> _levelToggles = new Dictionary<LogLevel, ToolbarToggle>();
+		private VisualElement _levelOverlay;
+		private VisualElement _levelPopup;
+		private ToolbarButton _levelMenu;
+		private ToolbarButton _tagMenu;
+		private bool _levelPopupOpen;
+		private readonly Dictionary<LogLevel, Toggle> _levelToggles = new Dictionary<LogLevel, Toggle>();
+		private readonly Dictionary<LogLevel, Label> _levelCounts = new Dictionary<LogLevel, Label>();
+		private readonly Dictionary<LogLevel, VisualElement> _levelDots = new Dictionary<LogLevel, VisualElement>();
+		private readonly int[] _counts = new int[(int)LogLevel.Critical + 1];
+		private readonly Color[] _levelDisplayColors = new Color[(int)LogLevel.Critical + 1];
 		private readonly HashSet<LogLevel> _enabledLevels = new HashSet<LogLevel>(_displayLevels);
 
 		private readonly List<LogEntry> _snapshot = new List<LogEntry>();
@@ -90,6 +115,9 @@ namespace DTech.Logging.Editor
 		{
 			rootVisualElement.Clear();
 			_levelToggles.Clear();
+			_levelCounts.Clear();
+			_levelDots.Clear();
+			_levelPopupOpen = false;
 			_list = null;
 			_buffer = buffer;
 			_settings = settings;
@@ -104,6 +132,11 @@ namespace DTech.Logging.Editor
 			}
 
 			tree.CloneTree(rootVisualElement);
+			_viewRoot = rootVisualElement.Q<VisualElement>("root");
+			_viewRoot.EnableInClassList("lvw-light", !EditorGUIUtility.isProSkin);
+			_viewRoot.RegisterCallback<GeometryChangedEvent>(OnGeometryChanged);
+			// The root may not have a resolved layout until the next editor frame.
+			ApplyCompactLayout(position.width);
 
 			var styles = LoadWindowAsset<StyleSheet>(StyleGuid);
 			if (styles != null && !rootVisualElement.styleSheets.Contains(styles))
@@ -112,17 +145,17 @@ namespace DTech.Logging.Editor
 			}
 
 			BuildSplitView();
+			BuildDetail();
 			BuildToolbar();
 			BuildList();
 
-			_detailLabel = rootVisualElement.Q<Label>("detail-label");
 			_footerLabel = rootVisualElement.Q<Label>("footer-label");
+			_bufferLabel = rootVisualElement.Q<Label>("buffer-label");
 			_emptyHint = rootVisualElement.Q<Label>("empty-hint");
 
 			_footerLabel.enableRichText = false;
-			_detailLabel.enableRichText = false;
-			_detailLabel.selection.isSelectable = true;
-			ApplyFont(_detailLabel);
+			_tagMenu.enableRichText = false;
+			ApplyCompactLayout(position.width);
 
 			_lastVersion = -1;
 			OnUpdate();
@@ -132,9 +165,10 @@ namespace DTech.Logging.Editor
 		{
 			VisualElement content = rootVisualElement.Q<VisualElement>("content");
 			VisualElement listHost = rootVisualElement.Q<VisualElement>("list-host");
-			ScrollView detail = rootVisualElement.Q<ScrollView>("detail");
+			VisualElement detail = rootVisualElement.Q<VisualElement>("detail");
 
-			var splitView = new TwoPaneSplitView(1, 150f, TwoPaneSplitViewOrientation.Vertical);
+			float height = Mathf.Clamp(position.height * 0.34f, 100f, 238f);
+			var splitView = new TwoPaneSplitView(1, height, TwoPaneSplitViewOrientation.Vertical);
 			splitView.AddToClassList("lvw-splitter");
 			splitView.Add(listHost);
 			splitView.Add(detail);
@@ -149,12 +183,15 @@ namespace DTech.Logging.Editor
 
 		private void BuildToolbar()
 		{
-			rootVisualElement.Q<ToolbarButton>("btn-clear").clicked += () =>
+			var clear = rootVisualElement.Q<ToolbarButton>("btn-clear");
+			clear.tooltip = "Clear captured logs";
+			clear.clicked += () =>
 			{
 				_buffer.Clear();
 			};
 
 			_autoScrollToggle = rootVisualElement.Q<ToolbarToggle>("tgl-autoscroll");
+			_autoScrollToggle.tooltip = "Automatically scroll to new logs";
 			_autoScrollToggle.SetValueWithoutNotify(_autoScroll);
 			_autoScrollToggle.RegisterValueChangedCallback(evt =>
 			{
@@ -163,39 +200,13 @@ namespace DTech.Logging.Editor
 				LogViewerSettingsProvider.NotifySettingsChanged();
 			});
 
-			VisualElement levelHost = rootVisualElement.Q<VisualElement>("level-toggles");
-			foreach (LogLevel level in _displayLevels)
-			{
-				LogLevel captured = level;
-				var toggle = new ToolbarToggle
-				{
-					text = LevelLetter(level),
-					tooltip = level.ToString(),
-					value = _enabledLevels.Contains(level),
-				};
-				toggle.AddToClassList("lvw-level-toggle");
-				toggle.style.color = _settings.GetLevelColor(level);
-				toggle.RegisterValueChangedCallback(evt =>
-				{
-					if (evt.newValue)
-					{
-						_enabledLevels.Add(captured);
-					}
-					else
-					{
-						_enabledLevels.Remove(captured);
-					}
-
-					RebuildFiltered(false);
-				});
-
-				_levelToggles[level] = toggle;
-				levelHost.Add(toggle);
-			}
-
-			rootVisualElement.Q<ToolbarButton>("tag-menu").clicked += ShowTagMenu;
+			BuildLevelMenu();
+			_tagMenu = rootVisualElement.Q<ToolbarButton>("tag-menu");
+			_tagMenu.clicked += ShowTagMenu;
+			UpdateTagMenu();
 
 			var search = rootVisualElement.Q<ToolbarSearchField>("search-field");
+			search.tooltip = "Search logs";
 			search.SetValueWithoutNotify(_search);
 			search.RegisterValueChangedCallback(evt =>
 			{
@@ -203,17 +214,209 @@ namespace DTech.Logging.Editor
 				RebuildFiltered(false);
 			});
 
-			rootVisualElement.Q<ToolbarButton>("btn-colors").clicked += () =>
+			var settingsButton = rootVisualElement.Q<ToolbarButton>("btn-colors");
+			settingsButton.tooltip = "Log Viewer project settings";
+			settingsButton.clicked += () =>
 			{
 				SettingsService.OpenProjectSettings("Project/DTech/Log Viewer");
 			};
+		}
+
+		private void BuildLevelMenu()
+		{
+			_levelMenu = rootVisualElement.Q<ToolbarButton>("level-menu");
+			_levelOverlay = rootVisualElement.Q<VisualElement>("level-overlay");
+			_levelPopup = rootVisualElement.Q<VisualElement>("level-popup");
+			_levelMenu.clicked += ShowLevelMenu;
+			_levelOverlay.RegisterCallback<PointerDownEvent>(evt =>
+			{
+				if (evt.target == _levelOverlay)
+				{
+					CloseLevelMenu();
+					evt.StopPropagation();
+				}
+			});
+			_viewRoot.RegisterCallback<KeyDownEvent>(evt =>
+			{
+				if (_levelPopupOpen && evt.keyCode == KeyCode.Escape)
+				{
+					CloseLevelMenu();
+					evt.StopPropagation();
+				}
+			}, TrickleDown.TrickleDown);
+			_levelPopup.RegisterCallback<FocusOutEvent>(evt =>
+			{
+				if (_levelPopupOpen && ShouldCloseLevelPopup(_levelPopup, evt.relatedTarget))
+				{
+					CloseLevelMenu(false);
+				}
+			});
+
+			rootVisualElement.Q<ToolbarButton>("level-all").clicked += () => SetAllLevels(true);
+			rootVisualElement.Q<ToolbarButton>("level-none").clicked += () => SetAllLevels(false);
+
+			ScrollView options = rootVisualElement.Q<ScrollView>("level-options");
+			foreach (LogLevel level in _displayLevels)
+			{
+				LogLevel captured = level;
+				var row = new VisualElement();
+				row.AddToClassList("lvw-option");
+				var toggle = new Toggle { name = $"level-{level}", tooltip = LevelName(level) };
+				toggle.AddToClassList("lvw-option-toggle");
+				toggle.SetValueWithoutNotify(_enabledLevels.Contains(level));
+
+				// Put the color dot and label inside the input so the entire row is clickable.
+				VisualElement input = toggle.Q(className: Toggle.inputUssClassName);
+				var dot = new VisualElement { pickingMode = PickingMode.Ignore };
+				dot.AddToClassList("lvw-dot");
+				input.Add(dot);
+				var label = new Label(LevelName(level)) { pickingMode = PickingMode.Ignore };
+				label.AddToClassList("lvw-option-name");
+				input.Add(label);
+				var count = new Label("0") { name = $"level-count-{level}", pickingMode = PickingMode.Ignore };
+				count.AddToClassList("lvw-option-count");
+				input.Add(count);
+				row.Add(toggle);
+				options.Add(row);
+				_levelToggles.Add(level, toggle);
+				_levelDots.Add(level, dot);
+				_levelCounts.Add(level, count);
+				toggle.RegisterValueChangedCallback(evt => SetLevel(captured, evt.newValue));
+			}
+
+			RefreshLevelColors();
+			UpdateLevelMenu();
+		}
+
+		internal void SetLevel(LogLevel level, bool enabled)
+		{
+			if (enabled)
+			{
+				_enabledLevels.Add(level);
+			}
+			else
+			{
+				_enabledLevels.Remove(level);
+			}
+
+			RebuildFiltered(false);
+		}
+
+		internal void SetAllLevels(bool enabled)
+		{
+			_enabledLevels.Clear();
+			if (enabled)
+			{
+				_enabledLevels.UnionWith(_displayLevels);
+			}
+
+			RebuildFiltered(false);
+		}
+
+		private void ShowLevelMenu()
+		{
+			_levelPopupOpen = true;
+			_levelMenu.AddToClassList("lvw-open");
+			_levelOverlay.style.display = DisplayStyle.Flex;
+			PositionLevelMenu();
+			_levelToggles[_displayLevels[0]].Focus();
+		}
+
+		internal static bool ShouldCloseLevelPopup(VisualElement popup, Focusable nextFocus)
+		{
+			return !(nextFocus is VisualElement element) || (element != popup && !popup.Contains(element));
+		}
+
+		private void CloseLevelMenu(bool restoreFocus = true)
+		{
+			_levelPopupOpen = false;
+			_levelOverlay.style.display = DisplayStyle.None;
+			_levelMenu.RemoveFromClassList("lvw-open");
+			if (restoreFocus)
+			{
+				_levelMenu.Focus();
+			}
+		}
+
+		private void PositionLevelMenu()
+		{
+			Vector2 anchor = _viewRoot.WorldToLocal(_levelMenu.worldBound.max);
+			float width = _viewRoot.layout.width;
+			float height = _viewRoot.layout.height;
+			float left = Mathf.Clamp(anchor.x - PopupWidth, 0f, Mathf.Max(0f, width - PopupWidth));
+			float top = anchor.y + 5f;
+			_levelPopup.style.left = left;
+			_levelPopup.style.top = top;
+			_levelPopup.style.height = Mathf.Min(PopupHeight, Mathf.Max(0f, height - top - 4f));
+		}
+
+		private void OnGeometryChanged(GeometryChangedEvent evt)
+		{
+			ApplyCompactLayout(evt.newRect.width);
+			if (_levelPopupOpen)
+			{
+				PositionLevelMenu();
+			}
+		}
+
+		private void ApplyCompactLayout(float width)
+		{
+			bool compact = width < CompactWidth;
+			_viewRoot.EnableInClassList("lvw-compact", compact);
+			if (_autoScrollToggle != null)
+			{
+				_autoScrollToggle.text = compact ? "Follow" : "Autoscroll";
+			}
+		}
+
+		private void UpdateLevelMenu()
+		{
+			var selected = new StringBuilder();
+			foreach (LogLevel level in _displayLevels)
+			{
+				bool enabled = _enabledLevels.Contains(level);
+				_levelToggles[level].SetValueWithoutNotify(enabled);
+				_levelCounts[level].text = _counts[(int)level].ToString();
+				if (enabled)
+				{
+					if (selected.Length != 0)
+					{
+						selected.Append(", ");
+					}
+					selected.Append(LevelName(level));
+				}
+			}
+
+			int count = _enabledLevels.Count;
+			string title = count == _displayLevels.Length ? "All levels"
+				: count == 0 ? "No levels" : count == 1 ? selected.ToString() : $"{count} levels";
+			_levelMenu.text = title + " ▾";
+			_levelMenu.tooltip = selected.Length == 0 ? "No levels selected" : selected.ToString();
+		}
+
+		private void RefreshLevelColors()
+		{
+			foreach (LogLevel level in _displayLevels)
+			{
+				Color color = ResolveLevelColor(level, _settings.GetLevelColor(level), !EditorGUIUtility.isProSkin);
+				_levelDisplayColors[(int)level] = color;
+				_levelDots[level].style.backgroundColor = color;
+				_levelCounts[level].style.color = color;
+			}
+		}
+
+		private void UpdateTagMenu()
+		{
+			string name = string.IsNullOrEmpty(_tagFilter) ? "All tags" : _tagFilter;
+			_tagMenu.text = name + " ▾";
+			_tagMenu.tooltip = name;
 		}
 
 		private void BuildList()
 		{
 			_list = rootVisualElement.Q<ListView>("list");
 			_list.itemsSource = _filtered;
-			_list.fixedItemHeight = 20f;
+			_list.fixedItemHeight = 28f;
 			_list.selectionType = SelectionType.Single;
 			_list.showAlternatingRowBackgrounds = AlternatingRowBackground.ContentOnly;
 			_list.makeItem = MakeRow;
@@ -225,37 +428,47 @@ namespace DTech.Logging.Editor
 		{
 			var row = new VisualElement();
 			row.AddToClassList("lvw-row");
-
-			var stripe = new VisualElement();
-			stripe.AddToClassList("lvw-row-stripe");
-			row.Add(stripe);
+			row.AddToClassList("lvw-grid");
 
 			var time = new Label();
+			time.AddToClassList("lvw-col-time");
 			time.AddToClassList("lvw-row-time");
 			row.Add(time);
 
-			var frame = new Label();
-			frame.AddToClassList("lvw-row-frame");
-			row.Add(frame);
+			var severity = new VisualElement();
+			severity.AddToClassList("lvw-col-level");
+			severity.AddToClassList("lvw-level-cell");
+			var dot = new VisualElement();
+			dot.AddToClassList("lvw-dot");
+			severity.Add(dot);
+			var level = new Label();
+			level.AddToClassList("lvw-row-level");
+			severity.Add(level);
+			row.Add(severity);
 
+			var tagCell = new VisualElement();
+			tagCell.AddToClassList("lvw-col-tag");
+			tagCell.AddToClassList("lvw-tag-cell");
 			var tag = new Label { enableRichText = false };
 			tag.AddToClassList("lvw-row-tag");
-			row.Add(tag);
+			tagCell.Add(tag);
+			row.Add(tagCell);
 
 			var message = new Label { enableRichText = false };
+			message.AddToClassList("lvw-col-msg");
 			message.AddToClassList("lvw-row-msg");
 			row.Add(message);
 
 			ApplyFont(time);
-			ApplyFont(frame);
+			ApplyFont(level);
 			ApplyFont(tag);
 			ApplyFont(message);
 
 			row.userData = new RowElements
 			{
-				Stripe = stripe,
+				Dot = dot,
 				Time = time,
-				Frame = frame,
+				Level = level,
 				Tag = tag,
 				Message = message,
 			};
@@ -271,17 +484,27 @@ namespace DTech.Logging.Editor
 
 			var refs = (RowElements)element.userData;
 			LogEntry entry = _filtered[index];
-			Color levelColor = _settings.GetLevelColor(entry.Level);
+			Color levelColor = LevelColor(entry.Level);
 
-			refs.Stripe.style.backgroundColor = levelColor;
+			refs.Dot.style.backgroundColor = levelColor;
 			refs.Time.text = entry.Time.ToString("HH:mm:ss.fff");
-			refs.Frame.text = entry.Frame >= 0 ? entry.Frame.ToString() : "-";
+			refs.Level.text = LevelName(entry.Level);
+			refs.Level.style.color = levelColor;
 			refs.Tag.text = entry.Tag;
+			refs.Tag.tooltip = entry.Tag;
 			refs.Message.text = FirstLine(entry.Message);
 			refs.Message.style.color = levelColor;
 
-			refs.Tag.style.backgroundColor =
-				_settings.TryGetTagColor(entry.Tag, out Color highlight) ? highlight : _defaultPillColor;
+			if (_settings.TryGetTagColor(entry.Tag, out Color highlight))
+			{
+				refs.Tag.style.backgroundColor = highlight;
+				refs.Tag.style.color = ContrastingTagText(highlight);
+			}
+			else
+			{
+				refs.Tag.style.backgroundColor = StyleKeyword.Null;
+				refs.Tag.style.color = StyleKeyword.Null;
+			}
 		}
 
 		internal void OnUpdate()
@@ -321,9 +544,16 @@ namespace DTech.Logging.Editor
 			int selectedIndex = -1;
 
 			_filtered.Clear();
+			System.Array.Clear(_counts, 0, _counts.Length);
 			for (int i = 0; i < _snapshot.Count; i++)
 			{
 				LogEntry entry = _snapshot[i];
+				int level = (int)entry.Level;
+				if (level >= 0 && level < _counts.Length)
+				{
+					_counts[level]++;
+				}
+
 				if (Passes(entry))
 				{
 					if (selectedSequence != 0 && entry.Sequence == selectedSequence)
@@ -335,6 +565,7 @@ namespace DTech.Logging.Editor
 				}
 			}
 
+			UpdateLevelMenu();
 			_list.RefreshItems();
 			_selection.Clear();
 			if (selectedIndex >= 0)
@@ -356,6 +587,7 @@ namespace DTech.Logging.Editor
 			{
 				string tagInfo = string.IsNullOrEmpty(_tagFilter) ? string.Empty : $" · tag: {_tagFilter}";
 				_footerLabel.text = $"{_filtered.Count} / {_snapshot.Count} shown{tagInfo}";
+				_bufferLabel.text = $"Capturing · {_snapshot.Count:N0} / {_buffer.Capacity:N0} buffer";
 			}
 
 			if (autoScroll && _filtered.Count > 0)
@@ -411,6 +643,7 @@ namespace DTech.Logging.Editor
 			menu.AddItem(new GUIContent("All Tags"), string.IsNullOrEmpty(_tagFilter), () =>
 			{
 				_tagFilter = null;
+				UpdateTagMenu();
 				RebuildFiltered(false);
 			});
 			menu.AddSeparator(string.Empty);
@@ -421,28 +654,98 @@ namespace DTech.Logging.Editor
 				menu.AddItem(new GUIContent(tag), string.Equals(_tagFilter, tag, System.StringComparison.Ordinal), () =>
 				{
 					_tagFilter = captured;
+					UpdateTagMenu();
 					RebuildFiltered(false);
 				});
 			}
 
-			menu.ShowAsContext();
+			menu.DropDown(_tagMenu.worldBound);
+		}
+
+		private void BuildDetail()
+		{
+			_detailContent = rootVisualElement.Q<VisualElement>("detail-content");
+			_detailEmpty = rootVisualElement.Q<Label>("detail-empty");
+			_scopeSection = rootVisualElement.Q<VisualElement>("detail-scope-section");
+			_exceptionSection = rootVisualElement.Q<VisualElement>("detail-exception-section");
+			_detailLevel = DetailLabel("detail-level");
+			_detailTag = DetailLabel("detail-tag");
+			_detailTime = DetailLabel("detail-time");
+			_detailThread = DetailLabel("detail-thread");
+			_detailState = DetailLabel("detail-state");
+			_detailScope = DetailLabel("detail-scope");
+			_detailLabel = DetailLabel("detail-label");
+			_detailException = DetailLabel("detail-exception");
+			ApplyDetailFont();
+
+			_copyButton = rootVisualElement.Q<ToolbarButton>("btn-copy");
+			_copyButton.tooltip = "Copy the selected log and its metadata";
+			_copyButton.clicked += () =>
+			{
+				int index = _list.selectedIndex;
+				if (index >= 0 && index < _filtered.Count)
+				{
+					EditorGUIUtility.systemCopyBuffer = FormatLog(_filtered[index]);
+				}
+			};
+		}
+
+		private Label DetailLabel(string name)
+		{
+			var label = rootVisualElement.Q<Label>(name);
+			label.enableRichText = false;
+			label.selection.isSelectable = true;
+			return label;
+		}
+
+		private void ApplyDetailFont()
+		{
+			ApplyFont(_detailLevel);
+			ApplyFont(_detailTag);
+			ApplyFont(_detailTime);
+			ApplyFont(_detailThread);
+			ApplyFont(_detailState);
+			ApplyFont(_detailScope);
+			ApplyFont(_detailLabel);
+			ApplyFont(_detailException);
 		}
 
 		private void UpdateDetail()
 		{
-			if (_detailLabel == null)
-			{
-				return;
-			}
-
 			int index = _list.selectedIndex;
-			if (index < 0 || index >= _filtered.Count)
+			bool selected = index >= 0 && index < _filtered.Count;
+			_detailContent.style.display = selected ? DisplayStyle.Flex : DisplayStyle.None;
+			_detailEmpty.style.display = selected ? DisplayStyle.None : DisplayStyle.Flex;
+			_copyButton.SetEnabled(selected);
+
+			if (!selected)
 			{
 				_detailLabel.text = string.Empty;
+				_detailException.text = string.Empty;
+				_detailScope.text = string.Empty;
 				return;
 			}
 
 			LogEntry entry = _filtered[index];
+			_detailLevel.text = LevelName(entry.Level).ToUpperInvariant();
+			_detailLevel.style.color = LevelColor(entry.Level);
+			_detailTag.text = entry.Tag;
+			_detailTime.text = $"Time  {entry.Time:yyyy-MM-dd HH:mm:ss.fff}";
+			_detailThread.text = $"Thread  {entry.ThreadId}";
+			_detailState.text = $"State  {entry.StateName}";
+			_detailState.style.display = string.IsNullOrEmpty(entry.StateName) ? DisplayStyle.None : DisplayStyle.Flex;
+			_scopeSection.style.display = string.IsNullOrEmpty(entry.Scopes) ? DisplayStyle.None : DisplayStyle.Flex;
+			_detailScope.text = entry.Scopes;
+			_detailLabel.text = entry.Message;
+			_exceptionSection.style.display = entry.HasException ? DisplayStyle.Flex : DisplayStyle.None;
+			_detailException.text = entry.Exception ?? string.Empty;
+			Color error = LevelColor(LogLevel.Error);
+			_detailException.style.color = error;
+			_detailException.style.borderLeftColor = error;
+		}
+
+		internal static string FormatLog(in LogEntry entry)
+		{
 			var sb = new StringBuilder();
 			sb.Append(entry.Level.ToString().ToUpperInvariant()).Append("  ").Append(entry.Tag);
 			if (!string.IsNullOrEmpty(entry.StateName))
@@ -451,26 +754,104 @@ namespace DTech.Logging.Editor
 			}
 
 			sb.Append('\n').Append(entry.Time.ToString("yyyy-MM-dd HH:mm:ss.fff"));
-			if (entry.Frame >= 0)
-			{
-				sb.Append("  frame ").Append(entry.Frame);
-			}
-
 			sb.Append("  thread ").Append(entry.ThreadId);
-
 			if (!string.IsNullOrEmpty(entry.Scopes))
 			{
 				sb.Append('\n').Append(entry.Scopes);
 			}
 
 			sb.Append("\n\n").Append(entry.Message);
-
 			if (entry.HasException)
 			{
 				sb.Append("\n\n").Append(entry.Exception);
 			}
 
-			_detailLabel.text = sb.ToString();
+			return sb.ToString();
+		}
+
+		private Color LevelColor(LogLevel level)
+		{
+			int index = (int)level;
+			return index > 0 && index < _levelDisplayColors.Length
+				? _levelDisplayColors[index]
+				: _levelDisplayColors[(int)LogLevel.Information];
+		}
+
+		internal static Color ResolveLevelColor(LogLevel level, Color color, bool light)
+		{
+			if (light && color == LogViewerSettings.DefaultLevelColor(level))
+			{
+				// Distinct default light-theme hues mirror the viewer's design.
+				switch (level)
+				{
+					case LogLevel.Trace: color = new Color32(97, 105, 116, 255); break;
+					case LogLevel.Debug: color = new Color32(40, 107, 175, 255); break;
+					case LogLevel.Warning: color = new Color32(152, 96, 13, 255); break;
+					case LogLevel.Error: color = new Color32(171, 57, 52, 255); break;
+					case LogLevel.Critical: color = new Color32(170, 53, 107, 255); break;
+					default: color = new Color32(53, 67, 82, 255); break;
+				}
+			}
+
+			Color background = light ? new Color32(244, 244, 245, 255) : new Color32(36, 38, 40, 255);
+			Color alternate = light ? new Color32(228, 229, 231, 255) : new Color32(44, 46, 49, 255);
+			Color selection = light ? new Color32(214, 229, 244, 255) : new Color32(40, 65, 90, 255);
+			Color hover = light ? new Color32(224, 232, 240, 255) : new Color32(60, 66, 73, 255);
+
+			// Preserve the configured color wherever it is legible. Adjust display only,
+			// never the serialized settings, to keep text legible on selected/hovered rows.
+			if (ReadableOnRows(color, background, alternate, selection, hover))
+			{
+				return color;
+			}
+
+			Color target = light ? Color.black : Color.white;
+			float low = 0f;
+			float high = 1f;
+			for (int i = 0; i < 10; i++)
+			{
+				float mid = (low + high) * 0.5f;
+				if (ReadableOnRows(Color.Lerp(color, target, mid), background, alternate, selection, hover))
+				{
+					high = mid;
+				}
+				else
+				{
+					low = mid;
+				}
+			}
+
+			return Color.Lerp(color, target, high);
+		}
+
+		private static bool ReadableOnRows(Color foreground, Color background, Color alternate, Color selection, Color hover)
+		{
+			return ContrastRatio(foreground, background) >= 4.5f
+				&& ContrastRatio(foreground, alternate) >= 4.5f
+				&& ContrastRatio(foreground, selection) >= 4.5f
+				&& ContrastRatio(foreground, hover) >= 4.5f;
+		}
+
+		internal static float ContrastRatio(Color foreground, Color background)
+		{
+			float first = RelativeLuminance(Color.Lerp(background, foreground, foreground.a));
+			float second = RelativeLuminance(background);
+			return (Mathf.Max(first, second) + 0.05f) / (Mathf.Min(first, second) + 0.05f);
+		}
+
+		private static float RelativeLuminance(Color color)
+		{
+			Color linear = color.linear;
+			return linear.r * 0.2126f + linear.g * 0.7152f + linear.b * 0.0722f;
+		}
+
+		private static Color ContrastingTagText(Color background)
+		{
+			Color panel = EditorGUIUtility.isProSkin ? new Color(0.14f, 0.15f, 0.16f)
+				: new Color(0.96f, 0.96f, 0.96f);
+			Color blended = Color.Lerp(panel, background, background.a).linear;
+			float luminance = blended.r * 0.2126f + blended.g * 0.7152f + blended.b * 0.0722f;
+			return luminance > 0.179f ? Color.black : Color.white;
 		}
 
 		private void OnFocus()
@@ -494,22 +875,22 @@ namespace DTech.Logging.Editor
 			_autoScroll = _settings.AutoScroll;
 			_autoScrollToggle.SetValueWithoutNotify(_autoScroll);
 
-			foreach (KeyValuePair<LogLevel, ToolbarToggle> pair in _levelToggles)
-			{
-				pair.Value.style.color = _settings.GetLevelColor(pair.Key);
-			}
+			_viewRoot.EnableInClassList("lvw-light", !EditorGUIUtility.isProSkin);
+			RefreshLevelColors();
 
 			bool monospace = _settings.UseMonospaceFont;
 			if (monospace != _monospaceActive)
 			{
 				_monospaceActive = monospace;
-				ApplyFont(_detailLabel);
+				ApplyDetailFont();
 				_list.Rebuild();
 			}
 			else
 			{
 				_list.RefreshItems();
 			}
+
+			UpdateDetail();
 		}
 
 		private static Font GetMonospaceFont()
@@ -538,16 +919,16 @@ namespace DTech.Logging.Editor
 			}
 		}
 
-		private static string LevelLetter(LogLevel level)
+		private static string LevelName(LogLevel level)
 		{
 			switch (level)
 			{
-				case LogLevel.Trace: return "T";
-				case LogLevel.Debug: return "D";
-				case LogLevel.Information: return "I";
-				case LogLevel.Warning: return "W";
-				case LogLevel.Error: return "E";
-				case LogLevel.Critical: return "C";
+				case LogLevel.Trace: return "Trace";
+				case LogLevel.Debug: return "Debug";
+				case LogLevel.Information: return "Info";
+				case LogLevel.Warning: return "Warning";
+				case LogLevel.Error: return "Error";
+				case LogLevel.Critical: return "Critical";
 				default: return "?";
 			}
 		}

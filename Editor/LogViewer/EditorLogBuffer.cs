@@ -21,6 +21,17 @@ namespace DTech.Logging.Editor
 
 		public int Version => Volatile.Read(ref _version);
 
+		public int Capacity
+		{
+			get
+			{
+				lock (_gate)
+				{
+					return _ring.Length;
+				}
+			}
+		}
+
 		public EditorLogBuffer(int capacity = DefaultCapacity)
 		{
 			_ring = new LogEntry[Math.Max(capacity, MinCapacity)];

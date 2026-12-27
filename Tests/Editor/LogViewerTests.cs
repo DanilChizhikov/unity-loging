@@ -117,11 +117,11 @@ namespace DTech.Logging.Tests
 			ListView list = _window.rootVisualElement.Q<ListView>("list");
 			list.selectedIndex = 1;
 			Label detail = _window.rootVisualElement.Q<Label>("detail-label");
-			Assert.That(detail.text, Does.EndWith("\n\n1"));
+			Assert.That(detail.text, Is.EqualTo("1"));
 			_buffer.Add(Entry("new"));
 			_window.OnUpdate();
 			Assert.That(list.selectedIndex, Is.EqualTo(0));
-			Assert.That(detail.text, Does.EndWith("\n\n1"));
+			Assert.That(detail.text, Is.EqualTo("1"));
 			_buffer.Add(Entry("newer"));
 			_window.OnUpdate();
 			Assert.That(list.selectedIndex, Is.EqualTo(-1));
@@ -155,7 +155,7 @@ namespace DTech.Logging.Tests
 			ListView list = _window.rootVisualElement.Q<ListView>("list");
 			list.selectedIndex = 0;
 			Label detail = _window.rootVisualElement.Q<Label>("detail-label");
-			Assert.That(detail.text, Does.EndWith("<b>literal</b>"));
+			Assert.That(detail.text, Is.EqualTo("<b>literal</b>"));
 			Assert.That(detail.enableRichText, Is.False);
 			VisualElement row = list.makeItem();
 			list.bindItem(row, 0);
@@ -165,6 +165,116 @@ namespace DTech.Logging.Tests
 			SetSetting("_autoScroll", false);
 			_window.ApplyViewSettings(_settings);
 			Assert.That(_window.rootVisualElement.Q<ToolbarToggle>("tgl-autoscroll").value, Is.False);
+		}
+
+		[Test]
+		public void Viewer_MultiselectLevelsAndCountsRemainConsistent()
+		{
+			_buffer.Add(Entry("info"));
+			_buffer.Add(new LogEntry(LogLevel.Warning, "network", "", "", "warning", null, DateTime.Now, 42, 5));
+			_buffer.Add(new LogEntry(LogLevel.Error, "network", "", "", "error", "stack", DateTime.Now, 42, 5));
+			OpenViewer();
+			VisualElement root = _window.rootVisualElement;
+			ListView list = root.Q<ListView>("list");
+			Assert.That(list.itemsSource.Count, Is.EqualTo(3));
+			Assert.That(root.Q<Label>("level-count-Warning").text, Is.EqualTo("1"));
+			Assert.That(root.Q<Label>("level-count-Error").text, Is.EqualTo("1"));
+			Assert.That(root.Q<Label>("buffer-label").text, Does.Contain("3 / 16"));
+			_window.SetAllLevels(false);
+			Assert.That(list.itemsSource.Count, Is.Zero);
+			Assert.That(root.Q<ToolbarButton>("level-menu").text, Does.StartWith("No levels"));
+			_window.SetLevel(LogLevel.Warning, true);
+			_window.SetLevel(LogLevel.Error, true);
+			Assert.That(list.itemsSource.Count, Is.EqualTo(2));
+			Assert.That(root.Q<Toggle>("level-Warning").value, Is.True);
+			Assert.That(root.Q<Toggle>("level-Information").value, Is.False);
+			Assert.That(root.Q<ToolbarButton>("level-menu").text, Does.StartWith("2 levels"));
+			SetSearch("error");
+			Assert.That(list.itemsSource.Count, Is.EqualTo(1));
+			Assert.That(root.Q<Label>("level-count-Warning").text, Is.EqualTo("1"));
+			_window.SetAllLevels(true);
+			Assert.That(root.Q<ToolbarButton>("level-menu").text, Does.StartWith("All levels"));
+			Assert.That(list.itemsSource.Count, Is.EqualTo(1));
+		}
+
+		[Test]
+		public void Viewer_DetailsAndCopiedLogContainMetadataWithoutFrame()
+		{
+			var entry = new LogEntry(LogLevel.Error, "<tag>", "<scope>", "<state>", "message <b>", "exception <i>",
+				new DateTime(2026, 12, 27, 10, 11, 12), 42, 5);
+			_buffer.Add(entry);
+			OpenViewer();
+			VisualElement root = _window.rootVisualElement;
+			ListView list = root.Q<ListView>("list");
+			Assert.That(root.Q<ToolbarButton>("btn-copy").enabledSelf, Is.False);
+			list.selectedIndex = 0;
+			Assert.That(root.Q<Label>("detail-level").text, Is.EqualTo("ERROR"));
+			Assert.That(root.Q<Label>("detail-tag").text, Is.EqualTo("<tag>"));
+			Assert.That(root.Q<Label>("detail-thread").text, Does.Contain("5"));
+			Assert.That(root.Q<Label>("detail-state").text, Does.Contain("<state>"));
+			Assert.That(root.Q<Label>("detail-scope").text, Is.EqualTo("<scope>"));
+			Assert.That(root.Q<Label>("detail-exception").text, Is.EqualTo("exception <i>"));
+			Assert.That(root.Q<Label>("detail-exception").enableRichText, Is.False);
+			Assert.That(root.Q<ToolbarButton>("btn-copy").enabledSelf, Is.True);
+			Assert.That(root.Q<Label>("detail-frame"), Is.Null);
+			VisualElement row = list.makeItem();
+			list.bindItem(row, 0);
+			Assert.That(row.Q<Label>(className: "lvw-row-frame"), Is.Null);
+			Assert.That(row.Q<Label>(className: "lvw-row-level").text, Is.EqualTo("Error"));
+			string copy = LogViewerWindow.FormatLog(entry);
+			Assert.That(copy, Does.Contain("<tag>").And.Contains("<state>").And.Contains("<scope>")
+				.And.Contains("thread 5").And.Contains("message <b>").And.Contains("exception <i>"));
+			Assert.That(copy, Does.Not.Contain("frame"));
+			_window.SetAllLevels(false);
+			Assert.That(root.Q<ToolbarButton>("btn-copy").enabledSelf, Is.False);
+			Assert.That(root.Q<Label>("detail-exception").text, Is.Empty);
+		}
+
+		[TestCase(true)]
+		[TestCase(false)]
+		public void Viewer_LevelTextHasContrastOnNormalAndSelectedRows(bool light)
+		{
+			Color background = light ? new Color32(244, 244, 245, 255) : new Color32(36, 38, 40, 255);
+			Color selected = light ? new Color32(214, 229, 244, 255) : new Color32(40, 65, 90, 255);
+			foreach (LogLevel level in Enum.GetValues(typeof(LogLevel)))
+			{
+				if (level == LogLevel.None)
+				{
+					continue;
+				}
+
+				Color original = _settings.GetLevelColor(level);
+				Color display = LogViewerWindow.ResolveLevelColor(level, original, light);
+				Assert.That(LogViewerWindow.ContrastRatio(display, background), Is.GreaterThanOrEqualTo(4.5f));
+				Assert.That(LogViewerWindow.ContrastRatio(display, selected), Is.GreaterThanOrEqualTo(4.5f));
+				Assert.That(_settings.GetLevelColor(level), Is.EqualTo(original));
+			}
+
+			if (light)
+			{
+				Color trace = LogViewerWindow.ResolveLevelColor(LogLevel.Trace, _settings.GetLevelColor(LogLevel.Trace), true);
+				Color info = LogViewerWindow.ResolveLevelColor(LogLevel.Information,
+					_settings.GetLevelColor(LogLevel.Information), true);
+				Assert.That(trace, Is.Not.EqualTo(info));
+				Assert.That(info, Is.EqualTo((Color)new Color32(53, 67, 82, 255)));
+			}
+
+			Color custom = light ? new Color(0.1f, 0.2f, 0.3f) : new Color(0.9f, 0.9f, 0.9f);
+			Assert.That(LogViewerWindow.ResolveLevelColor(LogLevel.Information, custom, light), Is.EqualTo(custom));
+		}
+
+		[Test]
+		public void Viewer_LevelPopupClosesOnlyWhenFocusLeavesItsChildren()
+		{
+			var popup = new VisualElement();
+			var toggle = new Toggle();
+			var action = new Button();
+			popup.Add(toggle);
+			popup.Add(action);
+			Assert.That(LogViewerWindow.ShouldCloseLevelPopup(popup, toggle), Is.False);
+			Assert.That(LogViewerWindow.ShouldCloseLevelPopup(popup, action), Is.False);
+			Assert.That(LogViewerWindow.ShouldCloseLevelPopup(popup, new Button()), Is.True);
+			Assert.That(LogViewerWindow.ShouldCloseLevelPopup(popup, null), Is.True);
 		}
 
 		private static LogEntry Entry(string message)

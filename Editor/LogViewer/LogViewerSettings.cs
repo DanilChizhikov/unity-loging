@@ -11,12 +11,12 @@ namespace DTech.Logging.Editor
 		[SerializeField] private List<TagColorRule> _tagRules = new List<TagColorRule>();
 
 		[Header("Per-level text color")]
-		[SerializeField] private Color _traceColor = new Color(0.60f, 0.60f, 0.60f, 1f);
-		[SerializeField] private Color _debugColor = new Color(0.55f, 0.80f, 1.00f, 1f);
-		[SerializeField] private Color _informationColor = new Color(0.85f, 0.85f, 0.85f, 1f);
-		[SerializeField] private Color _warningColor = new Color(1.00f, 0.80f, 0.25f, 1f);
-		[SerializeField] private Color _errorColor = new Color(1.00f, 0.45f, 0.45f, 1f);
-		[SerializeField] private Color _criticalColor = new Color(1.00f, 0.30f, 0.65f, 1f);
+		[SerializeField] private Color _traceColor = DefaultLevelColor(LogLevel.Trace);
+		[SerializeField] private Color _debugColor = DefaultLevelColor(LogLevel.Debug);
+		[SerializeField] private Color _informationColor = DefaultLevelColor(LogLevel.Information);
+		[SerializeField] private Color _warningColor = DefaultLevelColor(LogLevel.Warning);
+		[SerializeField] private Color _errorColor = DefaultLevelColor(LogLevel.Error);
+		[SerializeField] private Color _criticalColor = DefaultLevelColor(LogLevel.Critical);
 
 		[Header("Display")]
 		[SerializeField, Delayed] private int _maxBufferSize = EditorLogBuffer.DefaultCapacity;
@@ -40,6 +40,19 @@ namespace DTech.Logging.Editor
 			_autoScroll = value;
 			EditorUtility.SetDirty(this);
 			AssetDatabase.SaveAssetIfDirty(this);
+		}
+
+		internal static Color DefaultLevelColor(LogLevel level)
+		{
+			switch (level)
+			{
+				case LogLevel.Trace: return new Color(0.60f, 0.60f, 0.60f, 1f);
+				case LogLevel.Debug: return new Color(0.55f, 0.80f, 1.00f, 1f);
+				case LogLevel.Warning: return new Color(1.00f, 0.80f, 0.25f, 1f);
+				case LogLevel.Error: return new Color(1.00f, 0.45f, 0.45f, 1f);
+				case LogLevel.Critical: return new Color(1.00f, 0.30f, 0.65f, 1f);
+				default: return new Color(0.85f, 0.85f, 0.85f, 1f);
+			}
 		}
 
 		public Color GetLevelColor(LogLevel level)
