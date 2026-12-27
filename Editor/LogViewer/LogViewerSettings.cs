@@ -19,7 +19,7 @@ namespace DTech.Logging.Editor
 		[SerializeField] private Color _criticalColor = new Color(1.00f, 0.30f, 0.65f, 1f);
 
 		[Header("Display")]
-		[SerializeField] private int _maxBufferSize = EditorLogBuffer.DefaultCapacity;
+		[SerializeField, Delayed] private int _maxBufferSize = EditorLogBuffer.DefaultCapacity;
 		[SerializeField] private bool _autoScroll = true;
 		[SerializeField] private bool _useMonospaceFont;
 		[SerializeField] private bool _clearOnPlay = true;

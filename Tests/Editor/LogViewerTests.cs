@@ -73,6 +73,18 @@ namespace DTech.Logging.Tests
 		}
 
 		[Test]
+		public void BufferCapacity_IsDelayedAndClampedBeforeResize()
+		{
+			FieldInfo capacityField = typeof(LogViewerSettings).GetField("_maxBufferSize",
+				BindingFlags.Instance | BindingFlags.NonPublic);
+			Assert.That(Attribute.IsDefined(capacityField, typeof(DelayedAttribute)), Is.True);
+			SetSetting("_maxBufferSize", int.MinValue);
+			Assert.That(_settings.MaxBufferSize, Is.EqualTo(EditorLogBuffer.MinCapacity));
+			SetSetting("_maxBufferSize", 20000);
+			Assert.That(_settings.MaxBufferSize, Is.EqualTo(20000));
+		}
+
+		[Test]
 		public void PrepareForPlay_UsesCurrentSettingsWithoutAnOpenWindow()
 		{
 			SetSetting("_maxBufferSize", EditorLogBuffer.MinCapacity);

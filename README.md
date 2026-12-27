@@ -64,7 +64,7 @@ It is `ScriptableObject` and can be found in `Assets/Resources/LoggerSettings.as
 
 Open **Tools > DTech > Logger > Viewer** in the Unity Editor. The viewer captures messages from the default `DTech.Logging.Logger` pipeline in a bounded, in-memory buffer, even while the window is closed. It does not collect unrelated Unity Console logs or logs from custom-only pipelines. The existing `LoggerSettings` controls which log levels are emitted.
 
-Filter the visible entries by level, tag or search text, select a row to inspect and copy the full message, and use Clear or Autoscroll as needed. Logs are shown literally, including angle brackets and other markup. The settings button opens **Project Settings > DTech > Log Viewer** to configure per-tag and per-level colors, buffer capacity, monospace text, and clearing when entering Play Mode. With domain reload enabled, Unity resets the in-memory buffer during reload regardless of the Clear On Play setting.
+Filter the visible entries by level, tag or search text, select a row to inspect and copy the full message, and use Clear or Autoscroll as needed. Logs are shown literally, including angle brackets and other markup. The settings button opens **Project Settings > DTech > Log Viewer** to configure per-tag and per-level colors, buffer capacity (minimum 16 entries, applied after finishing input), monospace text, and clearing when entering Play Mode. With domain reload enabled, Unity resets the in-memory buffer during reload regardless of the Clear On Play setting.
 
 ## Usage
 

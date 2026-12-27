@@ -50,7 +50,7 @@ namespace DTech.Logging.Editor
 
 			EditorGUILayout.Space();
 			EditorGUILayout.LabelField("Display", EditorStyles.boldLabel);
-			DrawProperty("_maxBufferSize", "Max Buffer Size");
+			DrawBufferSize();
 			DrawProperty("_autoScroll", "Auto Scroll");
 			DrawProperty("_useMonospaceFont", "Monospace Font");
 			DrawProperty("_clearOnPlay", "Clear On Play");
@@ -58,6 +58,17 @@ namespace DTech.Logging.Editor
 			if (serializedObject.ApplyModifiedProperties())
 			{
 				LogViewerSettingsProvider.NotifySettingsChanged();
+			}
+		}
+
+		private void DrawBufferSize()
+		{
+			SerializedProperty property = serializedObject.FindProperty("_maxBufferSize");
+			EditorGUILayout.PropertyField(property, new GUIContent("Max Buffer Size"));
+			int capacity = Mathf.Max(EditorLogBuffer.MinCapacity, property.intValue);
+			if (capacity != property.intValue)
+			{
+				property.intValue = capacity;
 			}
 		}
 
