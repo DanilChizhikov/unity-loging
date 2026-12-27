@@ -4,6 +4,7 @@ namespace DTech.Logging.Editor
 {
 	internal readonly struct LogEntry
 	{
+		public readonly long Sequence;
 		public readonly LogLevel Level;
 		public readonly string Tag;
 		public readonly string Scopes;
@@ -23,8 +24,10 @@ namespace DTech.Logging.Editor
 			string exception,
 			DateTime time,
 			int frame,
-			int threadId)
+			int threadId,
+			long sequence = 0)
 		{
+			Sequence = sequence;
 			Level = level;
 			Tag = tag ?? string.Empty;
 			Scopes = scopes ?? string.Empty;
@@ -37,5 +40,10 @@ namespace DTech.Logging.Editor
 		}
 
 		public bool HasException => !string.IsNullOrEmpty(Exception);
+
+		internal LogEntry WithSequence(long sequence)
+		{
+			return new LogEntry(Level, Tag, Scopes, StateName, Message, Exception, Time, Frame, ThreadId, sequence);
+		}
 	}
 }

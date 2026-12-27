@@ -55,7 +55,10 @@ namespace DTech.Logging.Editor
 			DrawProperty("_useMonospaceFont", "Monospace Font");
 			DrawProperty("_clearOnPlay", "Clear On Play");
 
-			serializedObject.ApplyModifiedProperties();
+			if (serializedObject.ApplyModifiedProperties())
+			{
+				LogViewerSettingsProvider.NotifySettingsChanged();
+			}
 		}
 
 		private void DrawProperty(string propertyName, string label)

@@ -36,8 +36,10 @@ namespace DTech.Logging.Editor
 				return;
 			}
 
+			Undo.RecordObject(this, "Change Log Viewer Auto Scroll");
 			_autoScroll = value;
 			EditorUtility.SetDirty(this);
+			AssetDatabase.SaveAssetIfDirty(this);
 		}
 
 		public Color GetLevelColor(LogLevel level)

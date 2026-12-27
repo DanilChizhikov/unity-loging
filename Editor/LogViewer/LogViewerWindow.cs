@@ -9,6 +9,9 @@ namespace DTech.Logging.Editor
 {
 	internal sealed class LogViewerWindow : EditorWindow
 	{
+		private const string TreeGuid = "d7a1c88896bf14fedb113e30d45f3b78";
+		private const string StyleGuid = "5dfc711676c9d43909df7412f45ae52b";
+
 		private static readonly LogLevel[] _displayLevels =
 		{
 			LogLevel.Trace,
@@ -31,6 +34,7 @@ namespace DTech.Logging.Editor
 		}
 
 		private LogViewerSettings _settings;
+		private EditorLogBuffer _buffer = EditorLogBuffer.Shared;
 
 		private ListView _list;
 		private Label _detailLabel;
@@ -43,6 +47,7 @@ namespace DTech.Logging.Editor
 
 		private readonly List<LogEntry> _snapshot = new List<LogEntry>();
 		private readonly List<LogEntry> _filtered = new List<LogEntry>();
+		private readonly List<int> _selection = new List<int>(1);
 
 		private string _search = string.Empty;
 		private string _tagFilter;
@@ -64,25 +69,34 @@ namespace DTech.Logging.Editor
 		private void OnEnable()
 		{
 			EditorApplication.update += OnUpdate;
-			EditorApplication.playModeStateChanged += OnPlayModeChanged;
-			Undo.undoRedoPerformed += OnUndoRedo;
+			LogViewerSettingsProvider.SettingsChanged += SyncSettings;
 		}
 
 		private void OnDisable()
 		{
 			EditorApplication.update -= OnUpdate;
-			EditorApplication.playModeStateChanged -= OnPlayModeChanged;
-			Undo.undoRedoPerformed -= OnUndoRedo;
+			LogViewerSettingsProvider.SettingsChanged -= SyncSettings;
 		}
 
 		public void CreateGUI()
 		{
-			_settings = LogViewerSettingsProvider.GetOrCreate();
-			EditorLogBuffer.SetCapacity(_settings.MaxBufferSize);
+			_list = null;
+			LogViewerSettings settings = LogViewerSettingsProvider.GetOrCreate();
+			LogViewerSettingsProvider.ApplySettings(EditorLogBuffer.Shared, settings);
+			BuildGUI(EditorLogBuffer.Shared, settings);
+		}
+
+		internal void BuildGUI(EditorLogBuffer buffer, LogViewerSettings settings)
+		{
+			rootVisualElement.Clear();
+			_levelToggles.Clear();
+			_list = null;
+			_buffer = buffer;
+			_settings = settings;
 			_autoScroll = _settings.AutoScroll;
 			_monospaceActive = _settings.UseMonospaceFont;
 
-			var tree = LoadWindowAsset<VisualTreeAsset>("t:VisualTreeAsset LogViewerWindow");
+			var tree = LoadWindowAsset<VisualTreeAsset>(TreeGuid);
 			if (tree == null)
 			{
 				rootVisualElement.Add(new Label("LogViewerWindow.uxml not found in the package."));
@@ -91,8 +105,8 @@ namespace DTech.Logging.Editor
 
 			tree.CloneTree(rootVisualElement);
 
-			var styles = LoadWindowAsset<StyleSheet>("t:StyleSheet LogViewerWindow");
-			if (styles != null)
+			var styles = LoadWindowAsset<StyleSheet>(StyleGuid);
+			if (styles != null && !rootVisualElement.styleSheets.Contains(styles))
 			{
 				rootVisualElement.styleSheets.Add(styles);
 			}
@@ -105,6 +119,8 @@ namespace DTech.Logging.Editor
 			_footerLabel = rootVisualElement.Q<Label>("footer-label");
 			_emptyHint = rootVisualElement.Q<Label>("empty-hint");
 
+			_footerLabel.enableRichText = false;
+			_detailLabel.enableRichText = false;
 			_detailLabel.selection.isSelectable = true;
 			ApplyFont(_detailLabel);
 
@@ -125,27 +141,17 @@ namespace DTech.Logging.Editor
 			content.Add(splitView);
 		}
 
-		private static T LoadWindowAsset<T>(string filter) where T : UnityEngine.Object
+		private static T LoadWindowAsset<T>(string guid) where T : UnityEngine.Object
 		{
-			string[] guids = AssetDatabase.FindAssets(filter);
-			for (int i = 0; i < guids.Length; i++)
-			{
-				string path = AssetDatabase.GUIDToAssetPath(guids[i]);
-				var asset = AssetDatabase.LoadAssetAtPath<T>(path);
-				if (asset != null)
-				{
-					return asset;
-				}
-			}
-
-			return null;
+			string path = AssetDatabase.GUIDToAssetPath(guid);
+			return string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<T>(path);
 		}
 
 		private void BuildToolbar()
 		{
 			rootVisualElement.Q<ToolbarButton>("btn-clear").clicked += () =>
 			{
-				EditorLogBuffer.Clear();
+				_buffer.Clear();
 			};
 
 			_autoScrollToggle = rootVisualElement.Q<ToolbarToggle>("tgl-autoscroll");
@@ -154,6 +160,7 @@ namespace DTech.Logging.Editor
 			{
 				_autoScroll = evt.newValue;
 				_settings.SetAutoScroll(evt.newValue);
+				LogViewerSettingsProvider.NotifySettingsChanged();
 			});
 
 			VisualElement levelHost = rootVisualElement.Q<VisualElement>("level-toggles");
@@ -164,7 +171,7 @@ namespace DTech.Logging.Editor
 				{
 					text = LevelLetter(level),
 					tooltip = level.ToString(),
-					value = true,
+					value = _enabledLevels.Contains(level),
 				};
 				toggle.AddToClassList("lvw-level-toggle");
 				toggle.style.color = _settings.GetLevelColor(level);
@@ -189,6 +196,7 @@ namespace DTech.Logging.Editor
 			rootVisualElement.Q<ToolbarButton>("tag-menu").clicked += ShowTagMenu;
 
 			var search = rootVisualElement.Q<ToolbarSearchField>("search-field");
+			search.SetValueWithoutNotify(_search);
 			search.RegisterValueChangedCallback(evt =>
 			{
 				_search = evt.newValue ?? string.Empty;
@@ -230,11 +238,11 @@ namespace DTech.Logging.Editor
 			frame.AddToClassList("lvw-row-frame");
 			row.Add(frame);
 
-			var tag = new Label();
+			var tag = new Label { enableRichText = false };
 			tag.AddToClassList("lvw-row-tag");
 			row.Add(tag);
 
-			var message = new Label();
+			var message = new Label { enableRichText = false };
 			message.AddToClassList("lvw-row-msg");
 			row.Add(message);
 
@@ -276,21 +284,26 @@ namespace DTech.Logging.Editor
 				_settings.TryGetTagColor(entry.Tag, out Color highlight) ? highlight : _defaultPillColor;
 		}
 
-		private void OnUpdate()
+		internal void OnUpdate()
 		{
-			if (_settings == null)
+			if (_list == null)
 			{
-				_settings = LogViewerSettingsProvider.GetOrCreate();
+				return;
 			}
 
-			int version = EditorLogBuffer.Version;
+			if (_settings == null)
+			{
+				SyncSettings();
+			}
+
+			int version = _buffer.Version;
 			if (version == _lastVersion)
 			{
 				return;
 			}
 
 			_lastVersion = version;
-			EditorLogBuffer.Snapshot(_snapshot);
+			_buffer.Snapshot(_snapshot);
 			RebuildFiltered(_autoScroll);
 		}
 
@@ -301,20 +314,41 @@ namespace DTech.Logging.Editor
 				return;
 			}
 
+			int previousIndex = _list.selectedIndex;
+			long selectedSequence = previousIndex >= 0 && previousIndex < _filtered.Count
+				? _filtered[previousIndex].Sequence
+				: 0;
+			int selectedIndex = -1;
+
 			_filtered.Clear();
 			for (int i = 0; i < _snapshot.Count; i++)
 			{
 				LogEntry entry = _snapshot[i];
 				if (Passes(entry))
 				{
+					if (selectedSequence != 0 && entry.Sequence == selectedSequence)
+					{
+						selectedIndex = _filtered.Count;
+					}
+
 					_filtered.Add(entry);
 				}
 			}
 
 			_list.RefreshItems();
+			_selection.Clear();
+			if (selectedIndex >= 0)
+			{
+				_selection.Add(selectedIndex);
+			}
+
+			_list.SetSelectionWithoutNotify(_selection);
 
 			if (_emptyHint != null)
 			{
+				_emptyHint.text = _snapshot.Count == 0
+					? "No logs captured yet. Enter Play mode and log through DTech.Logging.Logger."
+					: "No logs match the current filters.";
 				_emptyHint.style.display = _filtered.Count == 0 ? DisplayStyle.Flex : DisplayStyle.None;
 			}
 
@@ -441,12 +475,24 @@ namespace DTech.Logging.Editor
 
 		private void OnFocus()
 		{
-			if (_settings == null || _list == null)
+			SyncSettings();
+		}
+
+		private void SyncSettings()
+		{
+			if (_list == null)
 			{
 				return;
 			}
 
-			EditorLogBuffer.SetCapacity(_settings.MaxBufferSize);
+			ApplyViewSettings(LogViewerSettingsProvider.GetOrCreate());
+		}
+
+		internal void ApplyViewSettings(LogViewerSettings settings)
+		{
+			_settings = settings;
+			_autoScroll = _settings.AutoScroll;
+			_autoScrollToggle.SetValueWithoutNotify(_autoScroll);
 
 			foreach (KeyValuePair<LogLevel, ToolbarToggle> pair in _levelToggles)
 			{
@@ -489,22 +535,6 @@ namespace DTech.Logging.Editor
 			else
 			{
 				element.style.unityFontDefinition = StyleKeyword.Null;
-			}
-		}
-
-		private void OnUndoRedo()
-		{
-			if (_list != null)
-			{
-				_list.RefreshItems();
-			}
-		}
-
-		private void OnPlayModeChanged(PlayModeStateChange change)
-		{
-			if (change == PlayModeStateChange.ExitingEditMode && _settings != null && _settings.ClearOnPlay)
-			{
-				EditorLogBuffer.Clear();
 			}
 		}
 

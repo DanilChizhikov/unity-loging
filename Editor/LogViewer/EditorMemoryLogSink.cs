@@ -44,7 +44,7 @@ namespace DTech.Logging.Editor
 				frame,
 				Thread.CurrentThread.ManagedThreadId);
 
-			EditorLogBuffer.Add(entry);
+			EditorLogBuffer.Shared.Add(entry);
 		}
 	}
 }

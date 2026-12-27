@@ -4,34 +4,43 @@ using System.Threading;
 
 namespace DTech.Logging.Editor
 {
-	internal static class EditorLogBuffer
+	internal sealed class EditorLogBuffer
 	{
 		public const int DefaultCapacity = 10000;
 		public const int MinCapacity = 16;
 
-		private static readonly object _gate = new object();
+		private readonly object _gate = new object();
 
-		private static LogEntry[] _ring = new LogEntry[DefaultCapacity];
-		private static int _head;
-		private static int _count;
-		private static int _version;
+		private LogEntry[] _ring;
+		private int _head;
+		private int _count;
+		private int _version;
+		private long _nextSequence;
 
-		public static int Version => Volatile.Read(ref _version);
+		public static EditorLogBuffer Shared { get; } = new EditorLogBuffer();
 
-		public static void Add(in LogEntry entry)
+		public int Version => Volatile.Read(ref _version);
+
+		public EditorLogBuffer(int capacity = DefaultCapacity)
+		{
+			_ring = new LogEntry[Math.Max(capacity, MinCapacity)];
+		}
+
+		public void Add(in LogEntry entry)
 		{
 			lock (_gate)
 			{
+				LogEntry sequencedEntry = entry.WithSequence(++_nextSequence);
 				int capacity = _ring.Length;
 				if (_count < capacity)
 				{
 					int tail = (_head + _count) % capacity;
-					_ring[tail] = entry;
+					_ring[tail] = sequencedEntry;
 					_count++;
 				}
 				else
 				{
-					_ring[_head] = entry;
+					_ring[_head] = sequencedEntry;
 					_head = (_head + 1) % capacity;
 				}
 
@@ -39,7 +48,7 @@ namespace DTech.Logging.Editor
 			}
 		}
 
-		public static void Clear()
+		public void Clear()
 		{
 			lock (_gate)
 			{
@@ -50,7 +59,7 @@ namespace DTech.Logging.Editor
 			}
 		}
 
-		public static void Snapshot(List<LogEntry> dest)
+		public void Snapshot(List<LogEntry> dest)
 		{
 			if (dest == null)
 			{
@@ -73,7 +82,7 @@ namespace DTech.Logging.Editor
 			}
 		}
 
-		public static void SetCapacity(int capacity)
+		public void SetCapacity(int capacity)
 		{
 			if (capacity < MinCapacity)
 			{
@@ -103,7 +112,7 @@ namespace DTech.Logging.Editor
 			}
 		}
 
-		private static void Bump()
+		private void Bump()
 		{
 			Volatile.Write(ref _version, _version + 1);
 		}
