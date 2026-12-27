@@ -81,11 +81,19 @@ namespace DTech.Logging
 		[SerializeField] private bool _isCriticalEnabled = true;
 		
 		[SerializeField] private bool _isFileLoggingEnabled = true;
+		[SerializeField] private bool _isDeviceLoggingEnabled;
 		
 		[SerializeField] private string _consoleFormatString = "[LOG_LEVEL][LOG_SCOPE][LOG_TAG][LOG_STATE]";
 		[SerializeField] private string _fileFormatString = "[DATE_TIME:HH:mm:ss.fff][LOG_LEVEL][LOG_SCOPE][LOG_TAG][LOG_STATE]";
 		[SerializeField] private ScriptableLogPlacementReplacer[] _placementReplacers = Array.Empty<ScriptableLogPlacementReplacer>();
 
+		/// <summary>Opt-in diagnostic history and transmission to a connected Unity Editor.</summary>
+		public bool IsDeviceLoggingEnabled =>
+#if DEVELOPMENT_BUILD && !UNITY_EDITOR
+			_isDeviceLoggingEnabled;
+#else
+			false;
+#endif
 		public bool IsFileLoggingEnabled => LogConditions.IsFileLoggingEnabled && _isFileLoggingEnabled;
 		public string ConsoleFormatString => _consoleFormatString;
 		public string FileFormatString => _fileFormatString;

@@ -16,6 +16,9 @@ namespace DTech.Logging
 		{
 			tag => new UnityLogger(tag),
 			tag => new FileLogger(tag),
+#if DEVELOPMENT_BUILD && !UNITY_EDITOR
+			tag => new PlayerRemoteLogSink(tag),
+#endif
 		};
 
 		private static readonly Lazy<Func<string, ILogger>[]> _cachedLoggerFactories =
@@ -50,6 +53,9 @@ namespace DTech.Logging
 			// Application.persistentDataPath off-main-thread (UnityException on device)
 			// and Resources.Load to run off-main-thread.
 			_ = LoggerSettings.Instance;
+#if DEVELOPMENT_BUILD && !UNITY_EDITOR
+			PlayerRemoteLogCapture.Initialize(LoggerSettings.Instance);
+#endif
 			_ = LoggerFileProvider.CurrentLogFilePath;
 			_ = BackgroundFileLogSink.Instance;
 			BackgroundFileLogSink.AttachUnityLifecycle();
