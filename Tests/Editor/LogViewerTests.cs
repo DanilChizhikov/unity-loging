@@ -84,6 +84,117 @@ namespace DTech.Logging.Tests
 			Assert.That(_settings.MaxBufferSize, Is.EqualTo(EditorLogBuffer.MinCapacity));
 			SetSetting("_maxBufferSize", 20000);
 			Assert.That(_settings.MaxBufferSize, Is.EqualTo(20000));
+			SetSetting("_maxBufferSize", int.MaxValue);
+			Assert.That(_settings.MaxBufferSize, Is.EqualTo(EditorLogBuffer.MaxCapacity));
+		}
+
+		[Test]
+		public void BufferCapacity_ClampsConstructorAndResizeBeforeAllocating()
+		{
+			var buffer = new EditorLogBuffer(int.MaxValue);
+			Assert.That(buffer.Capacity, Is.EqualTo(EditorLogBuffer.MaxCapacity));
+			buffer.Add(Entry("retained"));
+			buffer.SetCapacity(int.MinValue);
+			Assert.That(buffer.Capacity, Is.EqualTo(EditorLogBuffer.MinCapacity));
+			buffer.SetCapacity(int.MaxValue);
+			Assert.That(buffer.Capacity, Is.EqualTo(EditorLogBuffer.MaxCapacity));
+			buffer.Snapshot(_snapshot);
+			Assert.That(_snapshot.Count, Is.EqualTo(1));
+			Assert.That(_snapshot[0].Message, Is.EqualTo("retained"));
+			Assert.That(new EditorLogBuffer(int.MinValue).Capacity, Is.EqualTo(EditorLogBuffer.MinCapacity));
+		}
+
+		[Test]
+		public void BufferCapacity_InvalidPersistedSettingIsSafeWithoutOpeningInspector()
+		{
+			SetSetting("_maxBufferSize", int.MaxValue);
+			var originalValue = new SerializedObject(_settings).FindProperty("_maxBufferSize");
+			Assert.That(originalValue.intValue, Is.EqualTo(int.MaxValue));
+			LogViewerSettingsProvider.ApplySettings(_buffer, _settings);
+			Assert.That(_buffer.Capacity, Is.EqualTo(EditorLogBuffer.MaxCapacity));
+
+			SetSetting("_maxBufferSize", int.MinValue);
+			LogViewerSettingsProvider.ApplySettings(_buffer, _settings);
+			Assert.That(_buffer.Capacity, Is.EqualTo(EditorLogBuffer.MinCapacity));
+		}
+
+		[Test]
+		public void SettingsProvider_PreservesWrongTypeMainAssetAndCompatibleSubAsset()
+		{
+			string name = "LogViewerSettingsTest_" + Guid.NewGuid().ToString("N");
+			string folder = "Assets/" + name;
+			string path = folder + "/LogViewerSettings.asset";
+			LogViewerSettings fallback = null;
+			AssetDatabase.CreateFolder("Assets", name);
+			try
+			{
+				var unrelated = ScriptableObject.CreateInstance<LoggerSettings>();
+				AssetDatabase.CreateAsset(unrelated, path);
+				var child = ScriptableObject.CreateInstance<LogViewerSettings>();
+				AssetDatabase.AddObjectToAsset(child, unrelated);
+				AssetDatabase.SaveAssetIfDirty(unrelated);
+				string guid = AssetDatabase.AssetPathToGUID(path);
+				byte[] original = File.ReadAllBytes(path);
+
+				fallback = LogViewerSettingsProvider.LoadOrCreateAtPath(path, out string warning);
+				Assert.That(fallback, Is.Not.Null);
+				Assert.That(EditorUtility.IsPersistent(fallback), Is.False);
+				Assert.That(fallback.hideFlags, Is.EqualTo(HideFlags.HideAndDontSave));
+				Assert.That(warning, Does.Contain("Existing files were preserved").And.Contains(path));
+				fallback.SetAutoScroll(false);
+				Assert.That(File.ReadAllBytes(path), Is.EqualTo(original));
+				Assert.That(AssetDatabase.AssetPathToGUID(path), Is.EqualTo(guid));
+				Assert.That(AssetDatabase.LoadMainAssetAtPath(path), Is.EqualTo(unrelated));
+			}
+			finally
+			{
+				if (fallback != null && !EditorUtility.IsPersistent(fallback))
+				{
+					Object.DestroyImmediate(fallback);
+				}
+
+				AssetDatabase.DeleteAsset(folder);
+			}
+		}
+
+		[Test]
+		public void SettingsProvider_PreservesUnimportedFileAndCreatesOnlyAnUnoccupiedAsset()
+		{
+			string name = "LogViewerSettingsTest_" + Guid.NewGuid().ToString("N");
+			string folder = "Assets/" + name;
+			string occupied = folder + "/unimported.asset";
+			string available = folder + "/created.asset";
+			LogViewerSettings fallback = null;
+			AssetDatabase.CreateFolder("Assets", name);
+			try
+			{
+				const string marker = "unimported fixture; not a Unity asset";
+				File.WriteAllText(occupied, marker);
+				fallback = LogViewerSettingsProvider.LoadOrCreateAtPath(occupied, out string warning);
+				Assert.That(EditorUtility.IsPersistent(fallback), Is.False);
+				Assert.That(warning, Does.Contain("Existing files were preserved"));
+				Assert.That(File.ReadAllText(occupied), Is.EqualTo(marker));
+
+				File.Delete(occupied);
+				LogViewerSettings created = LogViewerSettingsProvider.LoadOrCreateAtPath(available, out warning);
+				Assert.That(warning, Is.Null);
+				Assert.That(EditorUtility.IsPersistent(created), Is.True);
+				Assert.That(AssetDatabase.LoadMainAssetAtPath(available), Is.EqualTo(created));
+			}
+			finally
+			{
+				if (fallback != null && !EditorUtility.IsPersistent(fallback))
+				{
+					Object.DestroyImmediate(fallback);
+				}
+
+				if (File.Exists(occupied))
+				{
+					File.Delete(occupied);
+				}
+
+				AssetDatabase.DeleteAsset(folder);
+			}
 		}
 
 		[Test]
@@ -167,6 +278,27 @@ namespace DTech.Logging.Tests
 			SetSetting("_autoScroll", false);
 			_window.ApplyViewSettings(_settings);
 			Assert.That(_window.rootVisualElement.Q<ToolbarToggle>("tgl-autoscroll").value, Is.False);
+		}
+
+		[Test]
+		public void Viewer_TagMenuLabelsAreLiteralUniqueAndMapToUnchangedTags()
+		{
+			string[] tags =
+			{
+				null, "", "All Tags", "Tag: All Tags", "A/B", "A∕B", "A∕B · 1", " ", "\n"
+			};
+			IReadOnlyList<KeyValuePair<string, string>> items = LogViewerWindow.BuildTagMenuItems(tags);
+			Assert.That(items.Count, Is.EqualTo(tags.Length - 2));
+			var labels = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "All Tags" };
+			for (int i = 0; i < items.Count; i++)
+			{
+				Assert.That(items[i].Key, Is.EqualTo(tags[i + 2]));
+				Assert.That(items[i].Value, Does.Not.Contain("/").And.Not.Contain("\n"));
+				Assert.That(labels.Add(items[i].Value), Is.True);
+				Assert.That(items[i].Value.Trim(), Is.Not.Empty);
+			}
+
+			Assert.That(items[2].Value, Is.EqualTo("A∕B"));
 		}
 
 		[Test]

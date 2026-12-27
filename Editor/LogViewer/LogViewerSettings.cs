@@ -24,7 +24,7 @@ namespace DTech.Logging.Editor
 		[SerializeField] private bool _useMonospaceFont;
 		[SerializeField] private bool _clearOnPlay = true;
 
-		public int MaxBufferSize => Mathf.Max(EditorLogBuffer.MinCapacity, _maxBufferSize);
+		public int MaxBufferSize => EditorLogBuffer.ClampCapacity(_maxBufferSize);
 		public bool AutoScroll => _autoScroll;
 		public bool UseMonospaceFont => _useMonospaceFont;
 		public bool ClearOnPlay => _clearOnPlay;
@@ -39,7 +39,10 @@ namespace DTech.Logging.Editor
 			Undo.RecordObject(this, "Change Log Viewer Auto Scroll");
 			_autoScroll = value;
 			EditorUtility.SetDirty(this);
-			AssetDatabase.SaveAssetIfDirty(this);
+			if (EditorUtility.IsPersistent(this))
+			{
+				AssetDatabase.SaveAssetIfDirty(this);
+			}
 		}
 
 		internal static Color DefaultLevelColor(LogLevel level)

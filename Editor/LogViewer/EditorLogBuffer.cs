@@ -8,6 +8,7 @@ namespace DTech.Logging.Editor
 	{
 		public const int DefaultCapacity = 10000;
 		public const int MinCapacity = 16;
+		public const int MaxCapacity = 100000;
 
 		private readonly object _gate = new object();
 
@@ -34,7 +35,7 @@ namespace DTech.Logging.Editor
 
 		public EditorLogBuffer(int capacity = DefaultCapacity)
 		{
-			_ring = new LogEntry[Math.Max(capacity, MinCapacity)];
+			_ring = new LogEntry[ClampCapacity(capacity)];
 		}
 
 		public void Add(in LogEntry entry)
@@ -95,10 +96,7 @@ namespace DTech.Logging.Editor
 
 		public void SetCapacity(int capacity)
 		{
-			if (capacity < MinCapacity)
-			{
-				capacity = MinCapacity;
-			}
+			capacity = ClampCapacity(capacity);
 
 			lock (_gate)
 			{
@@ -121,6 +119,11 @@ namespace DTech.Logging.Editor
 				_count = keep;
 				Bump();
 			}
+		}
+
+		internal static int ClampCapacity(int capacity)
+		{
+			return Math.Min(Math.Max(capacity, MinCapacity), MaxCapacity);
 		}
 
 		private void Bump()

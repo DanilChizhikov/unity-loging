@@ -422,9 +422,15 @@ namespace DTech.Logging.Editor
 
 		private void UpdateTagMenu()
 		{
-			string name = string.IsNullOrEmpty(_tagFilter) ? "All tags" : _tagFilter;
+			bool allTags = string.IsNullOrEmpty(_tagFilter);
+			string name = allTags ? "All tags" : LiteralTagMenuLabel(_tagFilter);
+			if (!allTags && string.Equals(name, "All tags", System.StringComparison.OrdinalIgnoreCase))
+			{
+				name = "Tag: " + name;
+			}
+
 			_tagMenu.text = name + " ▾";
-			_tagMenu.tooltip = name;
+			_tagMenu.tooltip = allTags ? "All tags" : _tagFilter;
 		}
 
 		private void BuildList()
@@ -659,10 +665,11 @@ namespace DTech.Logging.Editor
 			});
 			menu.AddSeparator(string.Empty);
 
-			foreach (string tag in tags)
+			foreach (KeyValuePair<string, string> item in BuildTagMenuItems(tags))
 			{
-				string captured = tag;
-				menu.AddItem(new GUIContent(tag), string.Equals(_tagFilter, tag, System.StringComparison.Ordinal), () =>
+				string captured = item.Key;
+				menu.AddItem(new GUIContent(item.Value, captured),
+					string.Equals(_tagFilter, captured, System.StringComparison.Ordinal), () =>
 				{
 					_tagFilter = captured;
 					UpdateTagMenu();
@@ -671,6 +678,65 @@ namespace DTech.Logging.Editor
 			}
 
 			menu.DropDown(_tagMenu.worldBound);
+		}
+
+		internal static IReadOnlyList<KeyValuePair<string, string>> BuildTagMenuItems(IEnumerable<string> tags)
+		{
+			var items = new List<KeyValuePair<string, string>>();
+			var usedLabels = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase) { "All Tags" };
+			int suffix = 0;
+			foreach (string tag in tags)
+			{
+				if (string.IsNullOrEmpty(tag))
+				{
+					continue;
+				}
+
+				string baseLabel = LiteralTagMenuLabel(tag);
+				if (string.Equals(baseLabel, "All Tags", System.StringComparison.OrdinalIgnoreCase))
+				{
+					baseLabel = "Tag: " + baseLabel;
+				}
+
+				string label = baseLabel;
+				while (!usedLabels.Add(label))
+				{
+					label = $"{baseLabel} · {++suffix}";
+				}
+
+				items.Add(new KeyValuePair<string, string>(tag, label));
+			}
+
+			return items;
+		}
+
+		private static string LiteralTagMenuLabel(string tag)
+		{
+			// GenericMenu interprets '/' as a submenu, not literal text. Escape display-only
+			// characters and keep the original string for filtering and the tooltip.
+			var label = new StringBuilder(tag.Length);
+			for (int i = 0; i < tag.Length; i++)
+			{
+				char character = tag[i];
+				if (character == '/')
+				{
+					label.Append('∕');
+				}
+				else if (char.IsControl(character))
+				{
+					label.Append("\\u").Append(((int)character).ToString("X4"));
+				}
+				else if (character == ' ' && (i == 0 || i == tag.Length - 1))
+				{
+					label.Append('␠');
+				}
+				else
+				{
+					label.Append(character);
+				}
+			}
+
+			return label.ToString();
 		}
 
 		private void BuildDetail()

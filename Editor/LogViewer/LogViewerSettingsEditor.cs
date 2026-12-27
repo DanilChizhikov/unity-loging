@@ -35,6 +35,11 @@ namespace DTech.Logging.Editor
 		public override void OnInspectorGUI()
 		{
 			serializedObject.Update();
+			if (!EditorUtility.IsPersistent(target))
+			{
+				EditorGUILayout.HelpBox("Temporary Log Viewer settings. The existing settings path could not be used. " +
+					"Changes are not saved.", MessageType.Warning);
+			}
 
 			EditorGUILayout.LabelField("Tag Highlighting", EditorStyles.boldLabel);
 			_list.DoLayoutList();
@@ -64,12 +69,15 @@ namespace DTech.Logging.Editor
 		private void DrawBufferSize()
 		{
 			SerializedProperty property = serializedObject.FindProperty("_maxBufferSize");
-			EditorGUILayout.PropertyField(property, new GUIContent("Max Buffer Size"));
-			int capacity = Mathf.Max(EditorLogBuffer.MinCapacity, property.intValue);
+			EditorGUILayout.PropertyField(property, new GUIContent("Max Buffer Size",
+				$"Retains the newest logs; valid range is {EditorLogBuffer.MinCapacity:N0}–{EditorLogBuffer.MaxCapacity:N0} entries."));
+			int capacity = EditorLogBuffer.ClampCapacity(property.intValue);
 			if (capacity != property.intValue)
 			{
 				property.intValue = capacity;
 			}
+
+			EditorGUILayout.LabelField($"Effective capacity: {capacity:N0} entries", EditorStyles.miniLabel);
 		}
 
 		private void DrawProperty(string propertyName, string label)
