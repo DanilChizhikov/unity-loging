@@ -1,6 +1,25 @@
 <ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements"
          editor-extension-mode="True">
     <ui:VisualElement name="root" class="lvw-root">
+        <ui:VisualElement name="source-bar" class="lvw-source-bar">
+            <ui:Label text="SOURCE" class="lvw-source-label"/>
+            <uie:ToolbarButton name="source-menu" text="Editor live ▾" class="lvw-tb-btn lvw-source-menu"/>
+            <ui:VisualElement name="source-actions" class="lvw-source-actions">
+                <ui:Label name="source-caption" class="lvw-source-caption" text="Messages captured by DTech.Logging"/>
+                <ui:VisualElement name="file-actions" class="lvw-source-actions">
+                    <uie:ToolbarButton name="open-file" text="Open file…" class="lvw-tb-btn lvw-source-open"/>
+                    <ui:Label name="file-caption" class="lvw-source-caption" text="No file selected"/>
+                </ui:VisualElement>
+                <ui:VisualElement name="device-actions" class="lvw-source-actions">
+                    <uie:ToolbarButton name="player-menu" text="Select player ▾" class="lvw-tb-btn lvw-player-menu"/>
+                    <uie:ToolbarButton name="btn-connect" text="Connect" class="lvw-tb-btn lvw-connect"/>
+                </ui:VisualElement>
+            </ui:VisualElement>
+            <ui:VisualElement name="source-status" class="lvw-source-status">
+                <ui:VisualElement name="source-dot" class="lvw-live-dot"/>
+                <ui:Label name="source-status-text" text="Capturing" class="lvw-source-status-text"/>
+            </ui:VisualElement>
+        </ui:VisualElement>
         <ui:VisualElement name="toolbar" class="lvw-toolbar">
             <uie:ToolbarButton name="btn-clear" text="Clear" class="lvw-tb-btn lvw-clear"/>
             <uie:ToolbarToggle name="tgl-autoscroll" text="Autoscroll" class="lvw-tb-btn lvw-follow"/>
@@ -61,7 +80,6 @@
         <ui:VisualElement name="footer" class="lvw-footer">
             <ui:Label name="footer-label" class="lvw-footer-label"/>
             <ui:VisualElement class="lvw-capacity">
-                <ui:VisualElement class="lvw-live-dot"/>
                 <ui:Label name="buffer-label" class="lvw-footer-label"/>
             </ui:VisualElement>
         </ui:VisualElement>

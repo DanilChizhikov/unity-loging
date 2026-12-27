@@ -7,7 +7,7 @@ using UnityEngine.UIElements;
 
 namespace DTech.Logging.Editor
 {
-	internal sealed class LogViewerWindow : EditorWindow
+	internal sealed partial class LogViewerWindow : EditorWindow
 	{
 		private const string TreeGuid = "d7a1c88896bf14fedb113e30d45f3b78";
 		private const string StyleGuid = "5dfc711676c9d43909df7412f45ae52b";
@@ -25,6 +25,7 @@ namespace DTech.Logging.Editor
 		private const float CompactWidth = 670f;
 		private const float PopupWidth = 216f;
 		private const float PopupHeight = 222f;
+		private const float FilePopupHeight = 252f;
 
 		private sealed class RowElements
 		{
@@ -63,6 +64,7 @@ namespace DTech.Logging.Editor
 		private ToolbarButton _levelMenu;
 		private ToolbarButton _tagMenu;
 		private bool _levelPopupOpen;
+		private VisualElement _rawLevelOption;
 		private readonly Dictionary<LogLevel, Toggle> _levelToggles = new Dictionary<LogLevel, Toggle>();
 		private readonly Dictionary<LogLevel, Label> _levelCounts = new Dictionary<LogLevel, Label>();
 		private readonly Dictionary<LogLevel, VisualElement> _levelDots = new Dictionary<LogLevel, VisualElement>();
@@ -101,6 +103,8 @@ namespace DTech.Logging.Editor
 		{
 			EditorApplication.update -= OnUpdate;
 			LogViewerSettingsProvider.SettingsChanged -= SyncSettings;
+			ReleaseSources();
+			_list = null;
 		}
 
 		public void CreateGUI()
@@ -119,8 +123,9 @@ namespace DTech.Logging.Editor
 			_levelDots.Clear();
 			_levelPopupOpen = false;
 			_list = null;
-			_buffer = buffer;
+			_editorBuffer = buffer;
 			_settings = settings;
+			_buffer = BufferForSource();
 			_autoScroll = _settings.AutoScroll;
 			_monospaceActive = _settings.UseMonospaceFont;
 
@@ -136,7 +141,7 @@ namespace DTech.Logging.Editor
 			_viewRoot.EnableInClassList("lvw-light", !EditorGUIUtility.isProSkin);
 			_viewRoot.RegisterCallback<GeometryChangedEvent>(OnGeometryChanged);
 			// The root may not have a resolved layout until the next editor frame.
-			ApplyCompactLayout(position.width);
+			ApplyCompactLayout(position.width, position.height);
 
 			var styles = LoadWindowAsset<StyleSheet>(StyleGuid);
 			if (styles != null && !rootVisualElement.styleSheets.Contains(styles))
@@ -145,6 +150,7 @@ namespace DTech.Logging.Editor
 			}
 
 			BuildSplitView();
+			BuildSourceBar();
 			BuildDetail();
 			BuildToolbar();
 			BuildList();
@@ -155,9 +161,10 @@ namespace DTech.Logging.Editor
 
 			_footerLabel.enableRichText = false;
 			_tagMenu.enableRichText = false;
-			ApplyCompactLayout(position.width);
+			ApplyCompactLayout(position.width, position.height);
 
 			_lastVersion = -1;
+			RefreshSourceControls();
 			OnUpdate();
 		}
 
@@ -167,7 +174,7 @@ namespace DTech.Logging.Editor
 			VisualElement listHost = rootVisualElement.Q<VisualElement>("list-host");
 			VisualElement detail = rootVisualElement.Q<VisualElement>("detail");
 
-			float height = Mathf.Clamp(position.height * 0.34f, 100f, 238f);
+			float height = Mathf.Clamp(position.height * 0.34f, 90f, 238f);
 			var splitView = new TwoPaneSplitView(1, height, TwoPaneSplitViewOrientation.Vertical);
 			splitView.AddToClassList("lvw-splitter");
 			splitView.Add(listHost);
@@ -184,11 +191,8 @@ namespace DTech.Logging.Editor
 		private void BuildToolbar()
 		{
 			var clear = rootVisualElement.Q<ToolbarButton>("btn-clear");
-			clear.tooltip = "Clear captured logs";
-			clear.clicked += () =>
-			{
-				_buffer.Clear();
-			};
+			clear.tooltip = "Clear logs from the selected source";
+			clear.clicked += ClearActiveSource;
 
 			_autoScrollToggle = rootVisualElement.Q<ToolbarToggle>("tgl-autoscroll");
 			_autoScrollToggle.tooltip = "Automatically scroll to new logs";
@@ -256,11 +260,17 @@ namespace DTech.Logging.Editor
 			rootVisualElement.Q<ToolbarButton>("level-none").clicked += () => SetAllLevels(false);
 
 			ScrollView options = rootVisualElement.Q<ScrollView>("level-options");
-			foreach (LogLevel level in _displayLevels)
+			foreach (LogLevel level in _allLevels)
 			{
 				LogLevel captured = level;
 				var row = new VisualElement();
 				row.AddToClassList("lvw-option");
+				if (level == LogLevel.None)
+				{
+					_rawLevelOption = row;
+					row.style.display = IsFileSource ? DisplayStyle.Flex : DisplayStyle.None;
+				}
+
 				var toggle = new Toggle { name = $"level-{level}", tooltip = LevelName(level) };
 				toggle.AddToClassList("lvw-option-toggle");
 				toggle.SetValueWithoutNotify(_enabledLevels.Contains(level));
@@ -307,7 +317,7 @@ namespace DTech.Logging.Editor
 			_enabledLevels.Clear();
 			if (enabled)
 			{
-				_enabledLevels.UnionWith(_displayLevels);
+				_enabledLevels.UnionWith(AvailableLevels);
 			}
 
 			RebuildFiltered(false);
@@ -347,22 +357,25 @@ namespace DTech.Logging.Editor
 			float top = anchor.y + 5f;
 			_levelPopup.style.left = left;
 			_levelPopup.style.top = top;
-			_levelPopup.style.height = Mathf.Min(PopupHeight, Mathf.Max(0f, height - top - 4f));
+			float popupHeight = IsFileSource ? FilePopupHeight : PopupHeight;
+			_levelPopup.style.height = Mathf.Min(popupHeight, Mathf.Max(0f, height - top - 4f));
 		}
 
 		private void OnGeometryChanged(GeometryChangedEvent evt)
 		{
-			ApplyCompactLayout(evt.newRect.width);
+			ApplyCompactLayout(evt.newRect.width, evt.newRect.height);
 			if (_levelPopupOpen)
 			{
 				PositionLevelMenu();
 			}
 		}
 
-		private void ApplyCompactLayout(float width)
+		private void ApplyCompactLayout(float width, float height)
 		{
 			bool compact = width < CompactWidth;
 			_viewRoot.EnableInClassList("lvw-compact", compact);
+			_viewRoot.EnableInClassList("lvw-short", height < 280f);
+			UpdateEditorCaptionVisibility(compact);
 			if (_autoScrollToggle != null)
 			{
 				_autoScrollToggle.text = compact ? "Follow" : "Autoscroll";
@@ -372,12 +385,12 @@ namespace DTech.Logging.Editor
 		private void UpdateLevelMenu()
 		{
 			var selected = new StringBuilder();
-			foreach (LogLevel level in _displayLevels)
+			foreach (LogLevel level in _allLevels)
 			{
 				bool enabled = _enabledLevels.Contains(level);
 				_levelToggles[level].SetValueWithoutNotify(enabled);
 				_levelCounts[level].text = _counts[(int)level].ToString();
-				if (enabled)
+				if (enabled && (level != LogLevel.None || IsFileSource))
 				{
 					if (selected.Length != 0)
 					{
@@ -388,7 +401,7 @@ namespace DTech.Logging.Editor
 			}
 
 			int count = _enabledLevels.Count;
-			string title = count == _displayLevels.Length ? "All levels"
+			string title = count == AvailableLevels.Length ? "All levels"
 				: count == 0 ? "No levels" : count == 1 ? selected.ToString() : $"{count} levels";
 			_levelMenu.text = title + " ▾";
 			_levelMenu.tooltip = selected.Length == 0 ? "No levels selected" : selected.ToString();
@@ -396,9 +409,11 @@ namespace DTech.Logging.Editor
 
 		private void RefreshLevelColors()
 		{
-			foreach (LogLevel level in _displayLevels)
+			foreach (LogLevel level in _allLevels)
 			{
-				Color color = ResolveLevelColor(level, _settings.GetLevelColor(level), !EditorGUIUtility.isProSkin);
+				Color configured = level == LogLevel.None ? LogViewerSettings.DefaultLevelColor(LogLevel.Trace)
+					: _settings.GetLevelColor(level);
+				Color color = ResolveLevelColor(level, configured, !EditorGUIUtility.isProSkin);
 				_levelDisplayColors[(int)level] = color;
 				_levelDots[level].style.backgroundColor = color;
 				_levelCounts[level].style.color = color;
@@ -487,10 +502,10 @@ namespace DTech.Logging.Editor
 			Color levelColor = LevelColor(entry.Level);
 
 			refs.Dot.style.backgroundColor = levelColor;
-			refs.Time.text = entry.Time.ToString("HH:mm:ss.fff");
+			refs.Time.text = FormatTime(entry.Time, false);
 			refs.Level.text = LevelName(entry.Level);
 			refs.Level.style.color = levelColor;
-			refs.Tag.text = entry.Tag;
+			refs.Tag.text = DisplayMetadata(entry.Tag);
 			refs.Tag.tooltip = entry.Tag;
 			refs.Message.text = FirstLine(entry.Message);
 			refs.Message.style.color = levelColor;
@@ -519,6 +534,7 @@ namespace DTech.Logging.Editor
 				SyncSettings();
 			}
 
+			PollSources();
 			int version = _buffer.Version;
 			if (version == _lastVersion)
 			{
@@ -538,9 +554,10 @@ namespace DTech.Logging.Editor
 			}
 
 			int previousIndex = _list.selectedIndex;
-			long selectedSequence = previousIndex >= 0 && previousIndex < _filtered.Count
+			long selectedSequence = _selectionOverride ?? (previousIndex >= 0 && previousIndex < _filtered.Count
 				? _filtered[previousIndex].Sequence
-				: 0;
+				: 0);
+			_selectionOverride = null;
 			int selectedIndex = -1;
 
 			_filtered.Clear();
@@ -575,19 +592,13 @@ namespace DTech.Logging.Editor
 
 			_list.SetSelectionWithoutNotify(_selection);
 
-			if (_emptyHint != null)
-			{
-				_emptyHint.text = _snapshot.Count == 0
-					? "No logs captured yet. Enter Play mode and log through DTech.Logging.Logger."
-					: "No logs match the current filters.";
-				_emptyHint.style.display = _filtered.Count == 0 ? DisplayStyle.Flex : DisplayStyle.None;
-			}
+			UpdateEmptyHint();
 
 			if (_footerLabel != null)
 			{
 				string tagInfo = string.IsNullOrEmpty(_tagFilter) ? string.Empty : $" · tag: {_tagFilter}";
 				_footerLabel.text = $"{_filtered.Count} / {_snapshot.Count} shown{tagInfo}";
-				_bufferLabel.text = $"Capturing · {_snapshot.Count:N0} / {_buffer.Capacity:N0} buffer";
+				UpdateSourceFooter();
 			}
 
 			if (autoScroll && _filtered.Count > 0)
@@ -685,7 +696,7 @@ namespace DTech.Logging.Editor
 				int index = _list.selectedIndex;
 				if (index >= 0 && index < _filtered.Count)
 				{
-					EditorGUIUtility.systemCopyBuffer = FormatLog(_filtered[index]);
+					EditorGUIUtility.systemCopyBuffer = CopyText(_filtered[index]);
 				}
 			};
 		}
@@ -729,11 +740,12 @@ namespace DTech.Logging.Editor
 			LogEntry entry = _filtered[index];
 			_detailLevel.text = LevelName(entry.Level).ToUpperInvariant();
 			_detailLevel.style.color = LevelColor(entry.Level);
-			_detailTag.text = entry.Tag;
-			_detailTime.text = $"Time  {entry.Time:yyyy-MM-dd HH:mm:ss.fff}";
-			_detailThread.text = $"Thread  {entry.ThreadId}";
-			_detailState.text = $"State  {entry.StateName}";
-			_detailState.style.display = string.IsNullOrEmpty(entry.StateName) ? DisplayStyle.None : DisplayStyle.Flex;
+			_detailTag.text = DisplayMetadata(entry.Tag);
+			_detailTime.text = $"Time  {FormatTime(entry.Time, true)}";
+			_detailThread.text = $"Thread  {FormatThread(entry.ThreadId)}";
+			_detailState.text = $"State  {DisplayMetadata(entry.StateName)}";
+			_detailState.style.display = !IsFileSource && string.IsNullOrEmpty(entry.StateName)
+				? DisplayStyle.None : DisplayStyle.Flex;
 			_scopeSection.style.display = string.IsNullOrEmpty(entry.Scopes) ? DisplayStyle.None : DisplayStyle.Flex;
 			_detailScope.text = entry.Scopes;
 			_detailLabel.text = entry.Message;
@@ -747,14 +759,15 @@ namespace DTech.Logging.Editor
 		internal static string FormatLog(in LogEntry entry)
 		{
 			var sb = new StringBuilder();
-			sb.Append(entry.Level.ToString().ToUpperInvariant()).Append("  ").Append(entry.Tag);
+			sb.Append(entry.Level == LogLevel.None ? "RAW" : entry.Level.ToString().ToUpperInvariant())
+				.Append("  ").Append(DisplayMetadata(entry.Tag));
 			if (!string.IsNullOrEmpty(entry.StateName))
 			{
 				sb.Append("  <").Append(entry.StateName).Append('>');
 			}
 
-			sb.Append('\n').Append(entry.Time.ToString("yyyy-MM-dd HH:mm:ss.fff"));
-			sb.Append("  thread ").Append(entry.ThreadId);
+			sb.Append('\n').Append(FormatTime(entry.Time, true));
+			sb.Append("  thread ").Append(FormatThread(entry.ThreadId));
 			if (!string.IsNullOrEmpty(entry.Scopes))
 			{
 				sb.Append('\n').Append(entry.Scopes);
@@ -772,7 +785,7 @@ namespace DTech.Logging.Editor
 		private Color LevelColor(LogLevel level)
 		{
 			int index = (int)level;
-			return index > 0 && index < _levelDisplayColors.Length
+			return index >= 0 && index < _levelDisplayColors.Length
 				? _levelDisplayColors[index]
 				: _levelDisplayColors[(int)LogLevel.Information];
 		}
@@ -872,6 +885,7 @@ namespace DTech.Logging.Editor
 		internal void ApplyViewSettings(LogViewerSettings settings)
 		{
 			_settings = settings;
+			_deviceSource?.Buffer.SetCapacity(settings.MaxBufferSize);
 			_autoScroll = _settings.AutoScroll;
 			_autoScrollToggle.SetValueWithoutNotify(_autoScroll);
 
@@ -923,6 +937,7 @@ namespace DTech.Logging.Editor
 		{
 			switch (level)
 			{
+				case LogLevel.None: return "Raw";
 				case LogLevel.Trace: return "Trace";
 				case LogLevel.Debug: return "Debug";
 				case LogLevel.Information: return "Info";

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Threading;
 using System.Reflection;
 using System.Threading.Tasks;
 using DTech.Logging.Editor;
@@ -275,6 +277,198 @@ namespace DTech.Logging.Tests
 			Assert.That(LogViewerWindow.ShouldCloseLevelPopup(popup, action), Is.False);
 			Assert.That(LogViewerWindow.ShouldCloseLevelPopup(popup, new Button()), Is.True);
 			Assert.That(LogViewerWindow.ShouldCloseLevelPopup(popup, null), Is.True);
+		}
+
+		[Test]
+		public void Viewer_SwitchingSourcesRestoresIndependentFiltersAndSelection()
+		{
+			_buffer.Add(Entry("editor selected"));
+			OpenViewer();
+			VisualElement root = _window.rootVisualElement;
+			ListView list = root.Q<ListView>("list");
+			SetSearch("editor");
+			list.selectedIndex = 0;
+
+			_window.SwitchSource(LogViewerWindow.SourceKind.File);
+			Assert.That(root.Q<ToolbarSearchField>("search-field").value, Is.Empty);
+			Assert.That(list.selectedIndex, Is.EqualTo(-1));
+			Assert.That(list.itemsSource.Count, Is.Zero);
+			Assert.That(root.Q<Toggle>("level-None").value, Is.True);
+
+			_window.ApplyImportedFile("sample.log", FileResult());
+			Assert.That(list.itemsSource.Count, Is.EqualTo(2));
+			_window.SetAllLevels(false);
+			_window.SetLevel(LogLevel.None, true);
+			list.selectedIndex = 0;
+			Assert.That(root.Q<Label>("detail-level").text, Is.EqualTo("RAW"));
+			Assert.That(root.Q<Label>("detail-time").text, Is.EqualTo("Time  —"));
+			Assert.That(root.Q<Label>("detail-thread").text, Is.EqualTo("Thread  —"));
+			Assert.That(root.Q<Label>("detail-tag").text, Is.EqualTo("—"));
+			Assert.That(root.Q<Label>("buffer-label").text, Does.Contain("3 omitted").And.Contains("1 raw"));
+
+			_window.SwitchSource(LogViewerWindow.SourceKind.Editor);
+			Assert.That(root.Q<ToolbarSearchField>("search-field").value, Is.EqualTo("editor"));
+			Assert.That(list.selectedIndex, Is.EqualTo(0));
+			Assert.That(root.Q<Label>("detail-label").text, Is.EqualTo("editor selected"));
+			Assert.That(root.Q<ToolbarButton>("level-menu").text, Does.StartWith("All levels"));
+
+			_window.SwitchSource(LogViewerWindow.SourceKind.File);
+			Assert.That(list.itemsSource.Count, Is.EqualTo(1));
+			Assert.That(list.selectedIndex, Is.EqualTo(0));
+			Assert.That(root.Q<ToolbarButton>("level-menu").text, Does.StartWith("Raw"));
+			Assert.That(_window.CopyText((LogEntry)list.itemsSource[0]), Is.EqualTo("raw line\n"));
+		}
+
+		[Test]
+		public void Viewer_FileViewShowsTimeOnlyAndCopiesOriginalRecord()
+		{
+			OpenViewer();
+			_window.SwitchSource(LogViewerWindow.SourceKind.File);
+			_window.ApplyImportedFile("sample.log", FileResult());
+			VisualElement root = _window.rootVisualElement;
+			ListView list = root.Q<ListView>("list");
+			list.selectedIndex = 1;
+			Assert.That(root.Q<Label>("detail-time").text, Is.EqualTo("Time  01:02:03.456"));
+			Assert.That(root.Q<Label>("detail-thread").text, Is.EqualTo("Thread  —"));
+			Assert.That(_window.CopyText((LogEntry)list.itemsSource[1]),
+				Is.EqualTo("[01:02:03.456][INFO] imported message\n"));
+			Assert.That(root.Q<Label>("buffer-label").tooltip, Does.Contain("3 omitted")
+				.And.Contains("The original file is unchanged"));
+			SetSetting("_maxBufferSize", EditorLogBuffer.MinCapacity);
+			_window.ApplyViewSettings(_settings);
+			Assert.That(list.itemsSource.Count, Is.EqualTo(2));
+		}
+
+		[Test]
+		public void Viewer_AsyncReplacementFailureAndClearNeverMutateOtherSourcesOrFile()
+		{
+			string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+			Directory.CreateDirectory(directory);
+			string first = Path.Combine(directory, "first.log");
+			string second = Path.Combine(directory, "second.log");
+			try
+			{
+				File.WriteAllText(first, "first line");
+				File.WriteAllText(second, "second line");
+				_buffer.Add(Entry("editor"));
+				OpenViewer();
+				_window.SwitchSource(LogViewerWindow.SourceKind.File);
+				_window.StartFileLoad(first, null, true);
+				_window.StartFileLoad(second, null, true);
+				WaitForFileLoad();
+
+				VisualElement root = _window.rootVisualElement;
+				ListView list = root.Q<ListView>("list");
+				Assert.That(list.itemsSource.Count, Is.EqualTo(1));
+				Assert.That(((LogEntry)list.itemsSource[0]).Message, Is.EqualTo("second line"));
+				Assert.That(root.Q<Label>("file-caption").text, Is.EqualTo("second.log"));
+
+				_window.StartFileLoad(Path.Combine(directory, "missing.log"), null, true);
+				Assert.That(root.Q<Label>("file-caption").text, Is.EqualTo("second.log"));
+				Assert.That(root.Q<Label>("source-status-text").text, Does.StartWith("Loading missing.log"));
+				WaitForFileLoad();
+				Assert.That(root.Q<Label>("source-status-text").text, Does.StartWith("Import failed: missing.log"));
+				Assert.That(root.Q<Label>("file-caption").text, Is.EqualTo("second.log"));
+				Assert.That(list.itemsSource.Count, Is.EqualTo(1));
+
+				_window.ClearActiveSource();
+				Assert.That(list.itemsSource.Count, Is.Zero);
+				Assert.That(root.Q<Label>("source-status-text").text, Is.EqualTo("View cleared"));
+				Assert.That(File.ReadAllText(first), Is.EqualTo("first line"));
+				Assert.That(File.ReadAllText(second), Is.EqualTo("second line"));
+
+				_window.SwitchSource(LogViewerWindow.SourceKind.Editor);
+				Assert.That(list.itemsSource.Count, Is.EqualTo(1));
+				Assert.That(((LogEntry)list.itemsSource[0]).Message, Is.EqualTo("editor"));
+			}
+			finally
+			{
+				Directory.Delete(directory, true);
+			}
+		}
+
+		[Test]
+		public void Viewer_EqualFileNamesShowDistinguishingParentSegments()
+		{
+			string first = Path.Combine(Path.GetTempPath(), "A", "Archive", "same.log");
+			string second = Path.Combine(Path.GetTempPath(), "B", "Archive", "same.log");
+			Assert.That(LogViewerWindow.FileDisplayLabel(first, second), Is.EqualTo("A/Archive/same.log"));
+			Assert.That(LogViewerWindow.FileDisplayLabel(second, first), Is.EqualTo("B/Archive/same.log"));
+			Assert.That(LogViewerWindow.FileDisplayLabel(first, first), Is.EqualTo("same.log"));
+		}
+
+		[Test]
+		public void Viewer_DeviceSourceIsNotAutomaticallySubscribedAndDoesNotMixEditorLogs()
+		{
+			_buffer.Add(Entry("editor only"));
+			OpenViewer();
+			_window.SwitchSource(LogViewerWindow.SourceKind.Device);
+			VisualElement root = _window.rootVisualElement;
+			ListView list = root.Q<ListView>("list");
+			Assert.That(list.itemsSource.Count, Is.Zero);
+			Assert.That(root.Q<ToolbarButton>("btn-connect").text, Is.EqualTo("Connect"));
+			Assert.That(root.Q<ToolbarButton>("btn-connect").enabledSelf, Is.False);
+			_window.SwitchSource(LogViewerWindow.SourceKind.Editor);
+			Assert.That(list.itemsSource.Count, Is.EqualTo(1));
+		}
+
+		[Test]
+		public void Viewer_RetainedDeviceProvenanceAndEmptyHintReflectConnectionChanges()
+		{
+			OpenViewer();
+			_window.SwitchSource(LogViewerWindow.SourceKind.Device);
+			var source = (DeviceLogSource)typeof(LogViewerWindow)
+				.GetField("_deviceSource", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(_window);
+			VisualElement root = _window.rootVisualElement;
+			var playerName = typeof(DeviceLogSource).GetProperty(nameof(DeviceLogSource.PlayerName));
+			playerName.SetValue(source, "Old Device");
+			source.Buffer.Add(Entry("retained"));
+			source.Disconnect();
+			_window.OnUpdate();
+			Assert.That(root.Q<Label>("buffer-label").text, Does.StartWith("Logs from Old Device"));
+			Assert.That(root.Q<Label>("source-status-text").text, Does.Contain("from Old Device"));
+
+			source.Buffer.Clear();
+			_window.OnUpdate();
+			typeof(DeviceLogSource).GetProperty(nameof(DeviceLogSource.PlayerId)).SetValue(source, 123);
+			typeof(DeviceLogSource).GetProperty(nameof(DeviceLogSource.Status)).SetValue(source, "Waiting for device");
+			MarkDeviceChanged();
+			_window.OnUpdate();
+			Assert.That(root.Q<Label>("empty-hint").text, Does.StartWith("Waiting for logs"));
+
+			typeof(DeviceLogSource).GetProperty(nameof(DeviceLogSource.PlayerId)).SetValue(source, null);
+			typeof(DeviceLogSource).GetProperty(nameof(DeviceLogSource.Status)).SetValue(source, "No response");
+			MarkDeviceChanged();
+			_window.OnUpdate();
+			Assert.That(root.Q<Label>("empty-hint").text, Does.StartWith("No response"));
+		}
+
+		private void MarkDeviceChanged()
+		{
+			typeof(LogViewerWindow).GetMethod("DeviceSourceChangedHandler",
+				BindingFlags.Instance | BindingFlags.NonPublic).Invoke(_window, null);
+		}
+
+		private static LogFileImportResult FileResult()
+		{
+			var entries = new List<LogEntry>
+			{
+				new LogEntry(LogLevel.None, "", "", "", "raw line", null, default, -1, -1),
+				new LogEntry(LogLevel.Information, "", "", "", "imported message", null,
+					LogFileImporter.TimeOnlyDate.Add(new TimeSpan(0, 1, 2, 3, 456)), -1, -1),
+			};
+			var originals = new List<string> { "raw line\n", "[01:02:03.456][INFO] imported message\n" };
+			return new LogFileImportResult(entries, originals, 1, 0, 1, 5, "Synthetic file fixture");
+		}
+
+		private void WaitForFileLoad()
+		{
+			FieldInfo field = typeof(LogViewerWindow).GetField("_fileLoad", BindingFlags.Instance | BindingFlags.NonPublic);
+			Assert.That(SpinWait.SpinUntil(() =>
+			{
+				_window.OnUpdate();
+				return field.GetValue(_window) == null;
+			}, TimeSpan.FromSeconds(5)), Is.True);
 		}
 
 		private static LogEntry Entry(string message)
