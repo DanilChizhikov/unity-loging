@@ -1,0 +1,98 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements"
+         editor-extension-mode="True">
+    <ui:VisualElement name="root" class="lvw-root">
+        <ui:VisualElement name="source-bar" class="lvw-source-bar">
+            <ui:Label text="SOURCE" class="lvw-source-label"/>
+            <uie:ToolbarButton name="source-menu" text="Editor live ▾" class="lvw-tb-btn lvw-source-menu"/>
+            <ui:VisualElement name="source-actions" class="lvw-source-actions">
+                <ui:Label name="source-caption" class="lvw-source-caption" text="Messages captured by DTech.Logging"/>
+                <ui:VisualElement name="file-actions" class="lvw-source-actions">
+                    <uie:ToolbarButton name="open-file" text="Open file…" class="lvw-tb-btn lvw-source-open"/>
+                    <ui:Label name="file-caption" class="lvw-source-caption" text="No file selected"/>
+                </ui:VisualElement>
+                <ui:VisualElement name="device-actions" class="lvw-source-actions">
+                    <uie:ToolbarButton name="player-menu" text="Select player ▾" class="lvw-tb-btn lvw-player-menu"/>
+                    <uie:ToolbarButton name="btn-connect" text="Connect" class="lvw-tb-btn lvw-connect"/>
+                </ui:VisualElement>
+            </ui:VisualElement>
+            <ui:VisualElement name="source-status" class="lvw-source-status">
+                <ui:VisualElement name="source-dot" class="lvw-live-dot"/>
+                <ui:Label name="source-status-text" text="Capturing" class="lvw-source-status-text"/>
+            </ui:VisualElement>
+        </ui:VisualElement>
+        <ui:VisualElement name="toolbar" class="lvw-toolbar">
+            <uie:ToolbarButton name="btn-clear" text="Clear" class="lvw-tb-btn lvw-clear"/>
+            <uie:ToolbarToggle name="tgl-autoscroll" text="Autoscroll" class="lvw-tb-btn lvw-follow"/>
+            <uie:ToolbarSearchField name="search-field" class="lvw-search-field"/>
+            <uie:ToolbarButton name="level-menu" text="All levels ▾" class="lvw-tb-btn lvw-dropdown"/>
+            <uie:ToolbarButton name="tag-menu" text="All tags ▾" class="lvw-tb-btn lvw-dropdown lvw-tags"/>
+            <uie:ToolbarButton name="btn-colors" text="Settings" class="lvw-tb-btn lvw-settings"/>
+        </ui:VisualElement>
+
+        <ui:VisualElement name="content" class="lvw-content">
+            <ui:VisualElement name="list-host" class="lvw-list-host">
+                <ui:VisualElement class="lvw-columns lvw-grid">
+                    <ui:Label class="lvw-col-time" text="Time"/>
+                    <ui:Label class="lvw-col-level" text="Level"/>
+                    <ui:Label class="lvw-col-tag" text="Tag"/>
+                    <ui:Label class="lvw-col-msg" text="Message"/>
+                </ui:VisualElement>
+                <ui:VisualElement class="lvw-list-area">
+                    <ui:ListView name="list" class="lvw-list" selection-type="Single"/>
+                    <ui:Label name="empty-hint" class="lvw-empty-hint" picking-mode="Ignore"
+                              text="No logs captured yet. Enter Play mode and log through DTech.Logging.Logger."/>
+                </ui:VisualElement>
+            </ui:VisualElement>
+            <ui:VisualElement name="detail" class="lvw-detail">
+                <ui:VisualElement class="lvw-detail-header">
+                    <ui:Label text="Log details" class="lvw-detail-title"/>
+                    <uie:ToolbarButton name="btn-copy" text="Copy log" class="lvw-tb-btn lvw-copy"/>
+                </ui:VisualElement>
+                <ui:ScrollView name="detail-scroll" class="lvw-detail-scroll">
+                    <ui:Label name="detail-empty" class="lvw-detail-empty" text="Select a log entry to inspect its details."/>
+                    <ui:VisualElement name="detail-content">
+                        <ui:VisualElement class="lvw-detail-top">
+                            <ui:Label name="detail-level" class="lvw-detail-level"/>
+                            <ui:Label name="detail-tag" class="lvw-detail-tag"/>
+                        </ui:VisualElement>
+                        <ui:VisualElement class="lvw-meta">
+                            <ui:Label name="detail-time" class="lvw-meta-label"/>
+                            <ui:Label name="detail-thread" class="lvw-meta-label"/>
+                            <ui:Label name="detail-state" class="lvw-meta-label"/>
+                        </ui:VisualElement>
+                        <ui:VisualElement name="detail-scope-section" class="lvw-section">
+                            <ui:Label text="SCOPE" class="lvw-section-label"/>
+                            <ui:Label name="detail-scope" class="lvw-detail-label"/>
+                        </ui:VisualElement>
+                        <ui:VisualElement class="lvw-section">
+                            <ui:Label text="MESSAGE" class="lvw-section-label"/>
+                            <ui:Label name="detail-label" class="lvw-detail-label"/>
+                        </ui:VisualElement>
+                        <ui:VisualElement name="detail-exception-section" class="lvw-section">
+                            <ui:Label text="EXCEPTION / STACK TRACE" class="lvw-section-label"/>
+                            <ui:Label name="detail-exception" class="lvw-detail-label lvw-exception"/>
+                        </ui:VisualElement>
+                    </ui:VisualElement>
+                </ui:ScrollView>
+            </ui:VisualElement>
+        </ui:VisualElement>
+
+        <ui:VisualElement name="footer" class="lvw-footer">
+            <ui:Label name="footer-label" class="lvw-footer-label"/>
+            <ui:VisualElement class="lvw-capacity">
+                <ui:Label name="buffer-label" class="lvw-footer-label"/>
+            </ui:VisualElement>
+        </ui:VisualElement>
+
+        <ui:VisualElement name="level-overlay" class="lvw-level-overlay">
+            <ui:VisualElement name="level-popup" class="lvw-level-popup">
+                <ui:VisualElement class="lvw-level-head">
+                    <ui:Label text="Level" class="lvw-level-head-title"/>
+                    <uie:ToolbarButton name="level-all" text="All" class="lvw-level-action"/>
+                    <uie:ToolbarButton name="level-none" text="None" class="lvw-level-action"/>
+                </ui:VisualElement>
+                <ui:ScrollView name="level-options" class="lvw-level-options"/>
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

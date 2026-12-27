@@ -1,0 +1,17 @@
+{
+    "name": "com.dtech.logging.editor-tests",
+    "rootNamespace": "DTech",
+    "references": [
+        "GUID:22adc5d9e74a4106a6fd2dead063354c",
+        "GUID:3c16c88aaa8d4a39a1429e26030fa09b"
+    ],
+    "includePlatforms": ["Editor"],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": ["nunit.framework.dll"],
+    "autoReferenced": false,
+    "defineConstraints": ["UNITY_INCLUDE_TESTS"],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

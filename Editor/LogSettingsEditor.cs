@@ -12,6 +12,7 @@ namespace DTech.Logging.Editor
 		private const string IsWarningEnabledPropertyName = "_isWarningEnabled";
 		private const string IsErrorEnabledPropertyName = "_isErrorEnabled";
 		private const string IsCriticalEnabledPropertyName = "_isCriticalEnabled";
+		private const string IsDeviceLoggingEnabledPropertyName = "_isDeviceLoggingEnabled";
 		private const string IsFileLoggingEnabledPropertyName = "_isFileLoggingEnabled";
 		private const string ConsoleFormatStringPropertyName = "_consoleFormatString";
 		private const string FileFormatStringPropertyName = "_fileFormatString";
@@ -24,6 +25,7 @@ namespace DTech.Logging.Editor
 		private SerializedProperty _isErrorEnabled;
 		private SerializedProperty _isCriticalEnabled;
 		private SerializedProperty _isFileLoggingEnabled;
+		private SerializedProperty _isDeviceLoggingEnabled;
 		private SerializedProperty _consoleFormatString;
 		private SerializedProperty _fileFormatString;
 		private ScriptableLogPlacementReplacerListDrawer _listDrawer;
@@ -50,6 +52,11 @@ namespace DTech.Logging.Editor
 			EditorGUILayout.PropertyField(_isFileLoggingEnabled);
 			
 			EditorGUILayout.Space();
+			EditorGUILayout.LabelField("Device Logging", EditorStyles.boldLabel);
+			EditorGUILayout.PropertyField(_isDeviceLoggingEnabled, new GUIContent("Enable Device Logging"));
+			EditorGUILayout.HelpBox("Development builds only. Retains a bounded log history and allows a connected Unity Editor to request it. Enable only on trusted development devices and networks; logs may contain sensitive data. Rebuild the player after changes.", MessageType.Info);
+
+			EditorGUILayout.Space();
 			EditorGUILayout.LabelField("Log Format Settings", EditorStyles.boldLabel);
 			using (new EditorGUI.DisabledScope(Application.isPlaying))
 			{
@@ -70,6 +77,7 @@ namespace DTech.Logging.Editor
 			_isErrorEnabled = serializedObject.FindProperty(IsErrorEnabledPropertyName);
 			_isCriticalEnabled = serializedObject.FindProperty(IsCriticalEnabledPropertyName);
 			_isFileLoggingEnabled = serializedObject.FindProperty(IsFileLoggingEnabledPropertyName);
+			_isDeviceLoggingEnabled = serializedObject.FindProperty(IsDeviceLoggingEnabledPropertyName);
 			_consoleFormatString = serializedObject.FindProperty(ConsoleFormatStringPropertyName);
 			_fileFormatString = serializedObject.FindProperty(FileFormatStringPropertyName);
 			SerializedProperty placementReplacers = serializedObject.FindProperty(PlacementReplacersPropertyName);
@@ -87,6 +95,7 @@ namespace DTech.Logging.Editor
 			_isErrorEnabled = null;
 			_isCriticalEnabled = null;
 			_isFileLoggingEnabled = null;
+			_isDeviceLoggingEnabled = null;
 			_consoleFormatString = null;
 			_fileFormatString = null;
 		}
