@@ -226,25 +226,99 @@ namespace DTech.Logging.Tests
 		public void EditorSessionRejectsForeignStaleAndDuplicateRepliesAndCountsMissedEntries()
 		{
 			var buffer = new EditorLogBuffer();
-			var session = new DeviceLogSession(buffer);
+			var session = new DeviceLogSession(buffer, 0);
 			var records = new[] { Record(4), Record(5) };
+			Assert.That(session.TryBeginRequest(0, out RemoteLogRequest request), Is.True);
 			Assert.That(session.TryAccept(new RemoteLogReply(RemoteLogReplyStatus.Active,
-				Guid.NewGuid(), 1, 3, 2, records), 1), Is.False);
-			var reply = new RemoteLogReply(RemoteLogReplyStatus.Active, session.Token, 1, 3, 2, records);
-			Assert.That(session.TryAccept(reply, 2), Is.False);
-			Assert.That(session.TryAccept(reply, 1), Is.True);
-			Assert.That(session.TryAccept(reply, 1), Is.False);
+				Guid.NewGuid(), request.RequestId, 3, 2, records), 0.1), Is.False);
+			var reply = new RemoteLogReply(RemoteLogReplyStatus.Active, session.Token, request.RequestId, 3, 2, records);
+			Assert.That(session.TryAccept(new RemoteLogReply(RemoteLogReplyStatus.Active,
+				session.Token, request.RequestId + 1, 3, 2, records), 0.1), Is.False);
+			Assert.That(session.TryAccept(reply, 0.1), Is.True);
+			Assert.That(session.TryAccept(reply, 0.2), Is.False);
 			Assert.That(session.Cursor, Is.EqualTo(5));
 			Assert.That(session.MissedCount, Is.EqualTo(3));
 			Assert.That(session.CaptureDroppedCount, Is.EqualTo(2));
+			Assert.That(session.TryBeginRequest(0.3, out request), Is.True);
 			Assert.That(session.TryAccept(new RemoteLogReply(RemoteLogReplyStatus.Active,
-				session.Token, 2, 1, 2, new[] { Record(6) }), 2), Is.False);
+				session.Token, request.RequestId, 1, 2, new[] { Record(6) }), 0.4), Is.False);
 
 			var entries = new List<LogEntry>();
 			buffer.Snapshot(entries);
 			Assert.That(entries.Count, Is.EqualTo(2));
 			Assert.That(entries[0].Message, Is.EqualTo("message"));
 			Assert.That(entries[1].Tag, Is.EqualTo("tag"));
+		}
+
+		[Test]
+		public void DelayedReplyFromFirstRequestSurvivesRetryAndInvalidatesSiblingReplies()
+		{
+			var buffer = new EditorLogBuffer();
+			var session = new DeviceLogSession(buffer, 0);
+			Assert.That(session.TryBeginRequest(0, out RemoteLogRequest start), Is.True);
+			Assert.That(session.TryBeginRequest(0.5, out _), Is.False);
+			Assert.That(session.TryBeginRequest(0.8, out RemoteLogRequest retry), Is.True);
+			Assert.That(retry.Command, Is.EqualTo(start.Command));
+			Assert.That(retry.After, Is.EqualTo(start.After));
+			Assert.That(retry.Token, Is.EqualTo(start.Token));
+			Assert.That(retry.RequestId, Is.GreaterThan(start.RequestId));
+
+			// Initial response RTT exceeds the retry interval.
+			var first = new RemoteLogReply(RemoteLogReplyStatus.Active, session.Token, start.RequestId,
+				0, 0, new[] { Record(1) });
+			Assert.That(session.TryAccept(first, 1.2), Is.True);
+			Assert.That(session.HasAcceptedReply, Is.True);
+			Assert.That(session.Cursor, Is.EqualTo(1));
+			Assert.That(session.TryAccept(first, 1.3), Is.False);
+			Assert.That(session.TryAccept(new RemoteLogReply(RemoteLogReplyStatus.Active, session.Token,
+				retry.RequestId, 0, 0, Array.Empty<RemoteLogRecord>()), 1.3), Is.False);
+
+			Assert.That(session.TryBeginRequest(1.4, out RemoteLogRequest poll), Is.True);
+			Assert.That(poll.Command, Is.EqualTo(RemoteLogCommand.Poll));
+			Assert.That(poll.After, Is.EqualTo(1));
+			Assert.That(session.TryBeginRequest(2.2, out RemoteLogRequest pollRetry), Is.True);
+			Assert.That(pollRetry.After, Is.EqualTo(1));
+			Assert.That(session.TryAccept(new RemoteLogReply(RemoteLogReplyStatus.Active, session.Token,
+				poll.RequestId, 0, 0, new[] { Record(2) }), 2.5), Is.True);
+			Assert.That(session.IsPendingReply(new RemoteLogReply(RemoteLogReplyStatus.Busy, session.Token,
+				pollRetry.RequestId, 0, 0, Array.Empty<RemoteLogRecord>()), 2.6), Is.False);
+
+			var entries = new List<LogEntry>();
+			buffer.Snapshot(entries);
+			Assert.That(entries.Count, Is.EqualTo(2));
+			Assert.That(session.Cursor, Is.EqualTo(2));
+		}
+
+		[Test]
+		public void FailedRetriesDoNotInvalidateAnEarlierRequestOrExtendTimeout()
+		{
+			var buffer = new EditorLogBuffer();
+			var session = new DeviceLogSession(buffer, 0);
+			Assert.That(session.TryBeginRequest(0, out RemoteLogRequest initial), Is.True);
+			Assert.That(session.TryBeginRequest(0.8, out RemoteLogRequest failed), Is.True);
+			session.RemoveFailedRequest(failed.RequestId);
+			Assert.That(session.IsPendingReply(new RemoteLogReply(RemoteLogReplyStatus.Active, session.Token,
+				failed.RequestId, 0, 0, Array.Empty<RemoteLogRecord>()), 1.0), Is.False);
+			Assert.That(session.TryAccept(new RemoteLogReply(RemoteLogReplyStatus.Active, session.Token,
+				initial.RequestId, 0, 0, Array.Empty<RemoteLogRecord>()), 1.1), Is.True);
+			Assert.That(session.TryBeginRequest(1.3, out RemoteLogRequest poll), Is.True);
+
+			for (int i = 1; i <= 6; i++)
+			{
+				Assert.That(session.TryBeginRequest(1.3 + 0.76 * i, out _), Is.True);
+			}
+
+			Assert.That(session.IsTimedOut(6.09), Is.False);
+			Assert.That(session.IsTimedOut(6.11), Is.True);
+			Assert.That(session.TryBeginRequest(6.11, out _), Is.False);
+			Assert.That(session.TryAccept(new RemoteLogReply(RemoteLogReplyStatus.Active, session.Token,
+				poll.RequestId, 0, 0, Array.Empty<RemoteLogRecord>()), 6.11), Is.False);
+			RemoteLogRequest stop = session.Stop();
+			Assert.That(stop.Command, Is.EqualTo(RemoteLogCommand.Stop));
+			Assert.That(stop.RequestId, Is.GreaterThan(poll.RequestId));
+			Assert.That(session.TryBeginRequest(6.0, out _), Is.False);
+			Assert.That(session.IsPendingReply(new RemoteLogReply(RemoteLogReplyStatus.Active, session.Token,
+				poll.RequestId, 0, 0, Array.Empty<RemoteLogRecord>()), 6.0), Is.False);
 		}
 
 		private static RemoteLogRecord Record(long sequence) => RemoteLogRecord.Capture(LogLevel.Warning,

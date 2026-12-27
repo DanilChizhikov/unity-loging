@@ -8,21 +8,11 @@ namespace DTech.Logging.Editor
 {
 	internal sealed class DeviceLogSource : IDisposable
 	{
-		private const double PollInterval = 0.15;
-		private const double RetryInterval = 0.75;
-		private const double Timeout = 5.0;
-
 		private readonly EditorConnection _connection;
 		private bool _disposed;
 		private bool _registered;
 
 		private DeviceLogSession _session;
-		private long _nextRequestId;
-		private long _pendingRequestId;
-		private bool _started;
-		private double _lastReplyAt;
-		private double _nextPollAt;
-		private double _pendingSentAt;
 
 		public event Action Changed;
 		public EditorLogBuffer Buffer { get; }
@@ -93,14 +83,9 @@ namespace DTech.Logging.Editor
 
 			Stop("Disconnected", false);
 			Buffer.Clear();
-			_session = new DeviceLogSession(Buffer);
+			_session = new DeviceLogSession(Buffer, EditorApplication.timeSinceStartup);
 			PlayerId = playerId;
 			PlayerName = string.IsNullOrEmpty(selected.name) ? $"Player {playerId}" : $"{selected.name} ({playerId})";
-			_nextRequestId = 0;
-			_pendingRequestId = 0;
-			_started = false;
-			_lastReplyAt = EditorApplication.timeSinceStartup;
-			_nextPollAt = _lastReplyAt;
 			Status = "Waiting for device";
 			Changed?.Invoke();
 			return true;
@@ -144,36 +129,25 @@ namespace DTech.Logging.Editor
 			}
 
 			double now = EditorApplication.timeSinceStartup;
-			if (now - _lastReplyAt >= Timeout)
+			if (_session.IsTimedOut(now))
 			{
-				Stop(_started ? "Connection lost" :
+				Stop(_session.HasAcceptedReply ? "Connection lost" :
 					"No response (enable Device Logging in player settings and rebuild)", true);
 				return;
 			}
 
-			if (_pendingRequestId != 0 && now - _pendingSentAt < RetryInterval || now < _nextPollAt)
+			if (_session.TryBeginRequest(now, out RemoteLogRequest request) && !TrySend(playerId, request))
 			{
-				return;
-			}
-
-			long requestId = ++_nextRequestId;
-			var request = new RemoteLogRequest(_started ? RemoteLogCommand.Poll : RemoteLogCommand.Start,
-				_session.Token, requestId, _session.Cursor);
-			_pendingRequestId = requestId;
-			_pendingSentAt = now;
-			_nextPollAt = now + PollInterval;
-			if (!TrySend(playerId, request))
-			{
-				_pendingRequestId = 0;
-				_nextPollAt = now + RetryInterval;
+				_session.RemoveFailedRequest(request.RequestId);
 			}
 		}
 
 		private void MessageHandler(MessageEventArgs args)
 		{
-			if (_disposed || PlayerId != args.playerId || _pendingRequestId == 0 ||
+			double now = EditorApplication.timeSinceStartup;
+			if (_disposed || PlayerId != args.playerId || !_session.HasPendingRequests ||
 			    !RemoteLogWire.TryDecodeReply(args.data, out RemoteLogReply reply) ||
-			    reply.Token != _session.Token || reply.RequestId != _pendingRequestId)
+			    !_session.IsPendingReply(reply, now))
 			{
 				return;
 			}
@@ -192,15 +166,12 @@ namespace DTech.Logging.Editor
 			long priorDropped = CaptureDroppedCount;
 			long priorMissed = MissedCount;
 			long priorTruncated = TruncatedCount;
-			if (!_session.TryAccept(reply, _pendingRequestId))
+			bool statusChanged = !_session.HasAcceptedReply;
+			if (!_session.TryAccept(reply, now))
 			{
 				return;
 			}
 
-			_pendingRequestId = 0;
-			_lastReplyAt = EditorApplication.timeSinceStartup;
-			bool statusChanged = !_started;
-			_started = true;
 			Status = "Streaming";
 			if (statusChanged || priorDropped != CaptureDroppedCount || priorMissed != MissedCount ||
 			    priorTruncated != TruncatedCount)
@@ -213,14 +184,14 @@ namespace DTech.Logging.Editor
 		{
 			int? playerId = PlayerId;
 			PlayerId = null;
-			_pendingRequestId = 0;
-			_started = false;
 			Status = status;
-			if (playerId.HasValue && _session != null && FindPlayer(playerId.Value) != null)
+			if (playerId.HasValue && _session != null)
 			{
-				var request = new RemoteLogRequest(RemoteLogCommand.Stop, _session.Token,
-					++_nextRequestId, _session.Cursor);
-				TrySend(playerId.Value, request);
+				RemoteLogRequest request = _session.Stop();
+				if (FindPlayer(playerId.Value) != null)
+				{
+					TrySend(playerId.Value, request);
+				}
 			}
 
 			if (notify)
